@@ -21,7 +21,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Hold",
       "s.r.holdKeep": "stay active",
       "s.r.holdAfter": "s after the condition ends",
-      "s.r.holdPart": "held {n} s"
+      "s.r.holdPart": "held {n} s",
+	"s.r.discordJoined": "someone joins my Discord voice channel",
+"s.r.discordLeft": "someone leaves my Discord voice channel"
     }
   },
   "tr": {
@@ -43,7 +45,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Tut",
       "s.r.holdKeep": "etkin kal",
       "s.r.holdAfter": "sn, koşul bittikten sonra",
-      "s.r.holdPart": "{n} sn tutulur"
+      "s.r.holdPart": "{n} sn tutulur",
+	"s.r.discordJoined": "biri Discord ses kanalıma katıldığında",
+	"s.r.discordLeft": "biri Discord ses kanalımdan ayrıldığında"
     }
   },
   "de": {
@@ -65,7 +69,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Halten",
       "s.r.holdKeep": "aktiv bleiben",
       "s.r.holdAfter": "s nach dem Ende der Bedingung",
-      "s.r.holdPart": "{n} s gehalten"
+      "s.r.holdPart": "{n} s gehalten",
+	"s.r.discordJoined": "Jemand tritt meinem Discord-Sprachkanal bei",
+	"s.r.discordLeft": "Jemand verlässt meinen Discord-Sprachkanal"
     }
   },
   "fr": {
@@ -87,7 +93,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Maintien",
       "s.r.holdKeep": "rester active",
       "s.r.holdAfter": "s après la fin de la condition",
-      "s.r.holdPart": "maintenue {n} s"
+      "s.r.holdPart": "maintenue {n} s",
+	"s.r.discordJoined": "quelqu’un rejoint mon salon vocal Discord",
+	"s.r.discordLeft": "quelqu’un quitte mon salon vocal Discord"
     }
   },
   "es": {
@@ -109,7 +117,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Mantener",
       "s.r.holdKeep": "seguir activa",
       "s.r.holdAfter": "s después de que termine la condición",
-      "s.r.holdPart": "mantenida {n} s"
+      "s.r.holdPart": "mantenida {n} s",	
+	"s.r.discordJoined": "alguien se une a mi canal de voz de Discord",
+ 	"s.r.discordLeft": "alguien abandona mi canal de voz de Discord"
     }
   },
   "it": {
@@ -131,7 +141,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Mantieni",
       "s.r.holdKeep": "resta attiva",
       "s.r.holdAfter": "s dopo la fine della condizione",
-      "s.r.holdPart": "mantenuta {n} s"
+      "s.r.holdPart": "mantenuta {n} s",
+	"s.r.discordJoined": "qualcuno entra nel mio canale vocale Discord",
+	"s.r.discordLeft": "qualcuno lascia il mio canale vocale Discord"
     }
   },
   "pt": {
@@ -153,7 +165,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Manter",
       "s.r.holdKeep": "ficar ativa",
       "s.r.holdAfter": "s depois de a condição terminar",
-      "s.r.holdPart": "mantida {n} s"
+      "s.r.holdPart": "mantida {n} s",	
+	"s.r.discordJoined": "alguém entra no meu canal de voz do Discord",
+	"s.r.discordLeft": "alguém sai do meu canal de voz do Discord"
     }
   },
   "pt-BR": {
@@ -175,7 +189,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Manter",
       "s.r.holdKeep": "continuar ativa",
       "s.r.holdAfter": "s depois que a condição terminar",
-      "s.r.holdPart": "mantida por {n} s"
+      "s.r.holdPart": "mantida por {n} s",	
+	"s.r.discordJoined": "alguém entra no meu canal de voz do Discord",
+	"s.r.discordLeft": "alguém sai do meu canal de voz do Discord"
     }
   },
   "ro": {
@@ -197,7 +213,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Menține",
       "s.r.holdKeep": "rămâne activă",
       "s.r.holdAfter": "s după ce condiția se încheie",
-      "s.r.holdPart": "menținută {n} s"
+      "s.r.holdPart": "menținută {n} s",
+	"s.r.discordJoined": "cineva intră pe canalul meu vocal Discord",
+	"s.r.discordLeft": "cineva părăsește canalul meu vocal Discord"
     }
   },
   "nl": {
@@ -219,7 +237,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Vasthouden",
       "s.r.holdKeep": "actief blijven",
       "s.r.holdAfter": "s nadat de voorwaarde eindigt",
-      "s.r.holdPart": "{n} s vastgehouden"
+      "s.r.holdPart": "{n} s vastgehouden",
+	"s.r.discordJoined": "iemand neemt deel aan mijn Discord-spraakkanaal",
+	"s.r.discordLeft": "iemand verlaat mijn Discord-spraakkanaal"
     }
   },
   "pl": {
@@ -241,7 +261,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Przytrzymaj",
       "s.r.holdKeep": "pozostań aktywna",
       "s.r.holdAfter": "s po zakończeniu warunku",
-      "s.r.holdPart": "trzymana {n} s"
+      "s.r.holdPart": "trzymana {n} s",
+	"s.r.discordJoined": "ktoś dołącza do mojego kanału głosowego Discord",
+	"s.r.discordLeft": "ktoś opuszcza mój kanał głosowy Discord"
     }
   },
   "ru": {
@@ -263,7 +285,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Удержание",
       "s.r.holdKeep": "оставаться активным",
       "s.r.holdAfter": "с после окончания условия",
-      "s.r.holdPart": "удерживается {n} с"
+      "s.r.holdPart": "удерживается {n} с",
+	"s.r.discordJoined": "кто-то присоединяется к моему голосовому каналу Discord",
+	"s.r.discordLeft": "кто-то покидает мой голосовой канал Discord"
     }
   },
   "el": {
@@ -285,7 +309,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Διατήρηση",
       "s.r.holdKeep": "μένει ενεργός",
       "s.r.holdAfter": "δευτ. μετά το τέλος της συνθήκης",
-      "s.r.holdPart": "διατηρείται {n} δευτ."
+      "s.r.holdPart": "διατηρείται {n} δευτ.",
+	"s.r.discordJoined": "Κάποιος μπαίνει στο φωνητικό κανάλι μου στο Discord",
+	"s.r.discordLeft": "Κάποιος αποχωρεί από το φωνητικό κανάλι μου στο Discord"
     }
   },
   "vi": {
@@ -307,7 +333,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Giữ",
       "s.r.holdKeep": "vẫn bật thêm",
       "s.r.holdAfter": "giây sau khi điều kiện kết thúc",
-      "s.r.holdPart": "giữ {n} giây"
+      "s.r.holdPart": "giữ {n} giây",
+	"s.r.discordJoined": "Có người tham gia kênh thoại Discord của tôi",
+	"s.r.discordLeft": "Có người rời khỏi kênh thoại Discord của tôi"
     }
   },
   "zh": {
@@ -329,7 +357,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "保持",
       "s.r.holdKeep": "保持激活",
       "s.r.holdAfter": "秒（条件结束后）",
-      "s.r.holdPart": "保持 {n} 秒"
+      "s.r.holdPart": "保持 {n} 秒",
+	"s.r.discordJoined": "有人加入我的 Discord 语音频道",
+	"s.r.discordLeft": "有人离开我的 Discord 语音频道"
     }
   },
   "ja": {
@@ -351,7 +381,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "保持",
       "s.r.holdKeep": "アクティブのまま",
       "s.r.holdAfter": "秒（条件の終了後）",
-      "s.r.holdPart": "{n} 秒保持"
+      "s.r.holdPart": "{n} 秒保持",
+	"s.r.discordJoined": "誰かが自分のDiscordボイスチャンネルに参加した",
+	"s.r.discordLeft": "誰かが自分のDiscordボイスチャンネルから退出した"
     }
   },
   "ko": {
@@ -373,7 +405,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "유지",
       "s.r.holdKeep": "활성 상태 유지",
       "s.r.holdAfter": "초 (조건이 끝난 뒤)",
-      "s.r.holdPart": "{n}초 유지"
+      "s.r.holdPart": "{n}초 유지",
+	"s.r.discordJoined": "누군가 내 Discord 음성 채널에 참여함",
+	"s.r.discordLeft": "누군가 내 Discord 음성 채널에서 나감"
     }
   },
   "id": {
@@ -395,7 +429,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Tahan",
       "s.r.holdKeep": "tetap aktif",
       "s.r.holdAfter": "d setelah kondisi berakhir",
-      "s.r.holdPart": "ditahan {n} d"
+      "s.r.holdPart": "ditahan {n} d",
+	"s.r.discordJoined": "seseorang bergabung ke kanal suara Discord saya",
+	"s.r.discordLeft": "seseorang meninggalkan kanal suara Discord saya"
     }
   },
   "th": {
@@ -417,7 +453,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "ค้างไว้",
       "s.r.holdKeep": "ยังทำงานต่อ",
       "s.r.holdAfter": "วินาทีหลังเงื่อนไขสิ้นสุด",
-      "s.r.holdPart": "ค้างไว้ {n} วินาที"
+      "s.r.holdPart": "ค้างไว้ {n} วินาที",
+	"s.r.discordJoined": "มีคนเข้าร่วมช่องเสียง Discord ของฉัน",
+	"s.r.discordLeft": "มีคนออกจากช่องเสียง Discord ของฉัน"
     }
   },
   "uk": {
@@ -439,7 +477,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Утримання",
       "s.r.holdKeep": "лишатися активним",
       "s.r.holdAfter": "с після завершення умови",
-      "s.r.holdPart": "утримується {n} с"
+      "s.r.holdPart": "утримується {n} с",
+	"s.r.discordJoined": "хтось приєднується до мого голосового каналу Discord",
+	"s.r.discordLeft": "хтось залишає мій голосовий канал Discord"
     }
   },
   "hi": {
@@ -461,7 +501,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "रोकें",
       "s.r.holdKeep": "सक्रिय रहें",
       "s.r.holdAfter": "सेकंड, शर्त खत्म होने के बाद",
-      "s.r.holdPart": "{n} सेकंड रोका गया"
+      "s.r.holdPart": "{n} सेकंड रोका गया",
+	"s.r.discordJoined": "कोई मेरे Discord वॉइस चैनल में शामिल होता है",
+	"s.r.discordLeft": "कोई मेरे Discord वॉइस चैनल से बाहर जाता है"
     }
   },
   "cs": {
@@ -483,7 +525,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "Podržet",
       "s.r.holdKeep": "zůstat aktivní",
       "s.r.holdAfter": "s po skončení podmínky",
-      "s.r.holdPart": "drženo {n} s"
+      "s.r.holdPart": "drženo {n} s",
+	"s.r.discordJoined": "Někdo se připojí k mému hlasovému kanálu Discord",
+ 	"s.r.discordLeft": "Někdo opustí můj hlasový kanál Discord"
     }
   },
   "ar": {
@@ -505,7 +549,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "إبقاء",
       "s.r.holdKeep": "تبقى نشطة",
       "s.r.holdAfter": "ث بعد انتهاء الشرط",
-      "s.r.holdPart": "تُبقى {n} ث"
+      "s.r.holdPart": "تُبقى {n} ث",
+	"s.r.discordJoined": "انضمام شخص إلى قناتي الصوتية على Discord",
+	"s.r.discordLeft": "مغادرة شخص لقناتي الصوتية على Discord"
     }
   },
   "zh-Hant": {
@@ -527,7 +573,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "保持",
       "s.r.holdKeep": "保持啟用",
       "s.r.holdAfter": "秒（條件結束後）",
-      "s.r.holdPart": "保持 {n} 秒"
+      "s.r.holdPart": "保持 {n} 秒",
+	"s.r.discordJoined": "有人加入我的 Discord 語音頻道",
+	"s.r.discordLeft": "有人離開我的 Discord 語音頻道"
     }
   },
   "fa": {
@@ -549,7 +597,9 @@ window.PhoneBoxLocaleData = Object.assign(pbNightMerge(window.PhoneBoxLocaleData
       "s.r.hold": "نگه داشتن",
       "s.r.holdKeep": "فعال بماند",
       "s.r.holdAfter": "ثانیه پس از پایان شرط",
-      "s.r.holdPart": "{n} ثانیه نگه داشته می‌شود"
+      "s.r.holdPart": "{n} ثانیه نگه داشته می‌شود",
+	"s.r.discordJoined": "فردی به کانال صوتی Discord من می‌پیوندد",
+	"s.r.discordLeft": "فردی کانال صوتی Discord من را ترک می‌کند"
     }
   }
 }));

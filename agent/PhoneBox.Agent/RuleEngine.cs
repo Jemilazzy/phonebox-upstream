@@ -12,7 +12,8 @@ namespace PhoneBox.Agent;
 /// </summary>
 public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonitor sessions, MediaMonitor media, SystemMonitor system,
     PrivacyMonitor privacy, CalendarMonitor calendar, ObsMonitor obs, QuotaMonitor quotas, GitHubMonitor github, BatteryMonitor batteries,
-    PingMonitor ping, AudioControl audio, ILogger<RuleEngine> log, WebsiteMonitor? websites = null, TrelloMonitor? trello = null, MailMonitor? mail = null) : BackgroundService
+    PingMonitor ping, AudioControl audio, ILogger<RuleEngine> log, WebsiteMonitor? websites = null, TrelloMonitor? trello = null, MailMonitor? mail = null,
+    DiscordMonitor? discord = null) : BackgroundService
 {
     /// <summary>CPU spikes are normal; the CPU rule waits this long unless the rule sets its own "for" time.</summary>
     private const int CpuSustainSec = 15;
@@ -25,6 +26,10 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         public bool Active;
         public long TrueSince;
         public long FalseSince;
+	public long LastDiscordJoinedSequence;
+	public long LastDiscordLeftSequence;
+	public bool DiscordJoinedNow;
+	public bool DiscordLeftNow;
         // the events a "calendar-soon" rule has acted for since it became active: when windows overlap the condition
         // never lets go, so the rule acts again for each event that comes up next
         public readonly HashSet<string> Subjects = [];
@@ -105,8 +110,28 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         var active = new List<string>();
         foreach (var (key, rule) in keys)
         {
-            if (!_states.TryGetValue(key, out var st)) _states[key] = st = new RuleState(rule);
+            if (!_states.TryGetValue(key, out var st))
+		{
+   			 _states[key] = st = new RuleState(rule);
+    			st.LastDiscordJoinedSequence = discord?.LatestMemberEventSequence() ?? 0;
+    			st.LastDiscordLeftSequence = st.LastDiscordJoinedSequence;
+		}
             IReadOnlyList<(string Key, string Detail)>? subjects = null;
+		var memberEvents = discord?.MemberEventsAfter(
+    Math.Min(st.LastDiscordJoinedSequence, st.LastDiscordLeftSequence)) ?? [];
+
+st.DiscordJoinedNow = memberEvents.Any(e =>
+    e.Kind == "discord-joined" && e.Sequence > st.LastDiscordJoinedSequence);
+
+st.DiscordLeftNow = memberEvents.Any(e =>
+    e.Kind == "discord-left" && e.Sequence > st.LastDiscordLeftSequence);
+
+if (memberEvents.Count > 0)
+{
+    var latestSequence = memberEvents[^1].Sequence;
+    st.LastDiscordJoinedSequence = latestSequence;
+    st.LastDiscordLeftSequence = latestSequence;
+}
             var allowed = Allowed(rule, clock);
             if (!allowed) st.Latched.Clear();
             var (holds, detail) = allowed ? Eval(rule, st, "", out subjects) : (false, "");
@@ -179,7 +204,12 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         }
         else
         {
-            (holds, detail) = Check(c, st.Latched.Contains(path), out subjects);
+            (holds, detail) = Check(
+    c,
+    st.Latched.Contains(path),
+    st.DiscordJoinedNow,
+    st.DiscordLeftNow,
+    out subjects);
             if (c.ReleaseArg is not null && holds) st.Latched.Add(path); else st.Latched.Remove(path);
         }
         // "not": there is nothing to tell about a thing that is not happening
@@ -271,7 +301,9 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     /// temperature 15 s, so a CPU hovering around the limit or a one-second boost spike does not fire, end and fire again.
     /// </summary>
     internal static int SustainSec(RuleConfig rule) =>
-        rule.ForSec > 0 ? rule.ForSec : rule.Uses("cpu-above") || rule.Uses("cpu-temp-above") ? CpuSustainSec : 0;
+    rule.Uses("discord-joined") || rule.Uses("discord-left") ? 0 :
+    rule.ForSec > 0 ? rule.ForSec :
+    rule.Uses("cpu-above") || rule.Uses("cpu-temp-above") ? CpuSustainSec : 0;
 
     /// <summary>"A calendar event starts in N minutes": 10 by default, 1 to 120.</summary>
     internal static int CalendarSoonMinutes(double? value) => (int)Math.Clamp(Math.Round(value ?? 10), 1, 120);
@@ -308,7 +340,12 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     /// until the value comes back over the release value.</param>
     /// <param name="subjects">For conditions that can move from one thing to another while they hold (the calendar's next
     /// events), the things that hold it now, each with its own detail; null for the rest.</param>
-    private (bool Holds, string Detail) Check(RuleCondition r, bool latched, out IReadOnlyList<(string Key, string Detail)>? subjects)
+    private (bool Holds, string Detail) Check(
+    RuleCondition r,
+    bool latched,
+    bool discordJoinedNow,
+    bool discordLeftNow,
+    out IReadOnlyList<(string Key, string Detail)>? subjects)
     {
         subjects = null;
         var match = r.Match?.Trim() ?? "";
@@ -400,47 +437,6 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 }
                 return (false, "");
             }
-            case "quota-below":
-            {
-                // what is left of the window, not what is used: "20% or less left" is above 80% used
-                var limit = r.Value ?? 20;
-                foreach (var q in quotas.Snapshot())
-                {
-                    if (names.Length > 0 && !names.Any(n => q.Id.Contains(n, StringComparison.OrdinalIgnoreCase) || q.Name.Contains(n, StringComparison.OrdinalIgnoreCase))) continue;
-                    var hit = q.Limits.Where(l => 100 - l.Percent <= limit).OrderByDescending(l => l.Percent).FirstOrDefault();
-                    if (hit is not null) return (true, $"{q.Name} {hit.Label} {Math.Max(0, 100 - hit.Percent):0}% left");
-                }
-                return (false, "");
-            }
-            case "quota-error":
-            {
-                // a key that was refused, a provider that answered with an error, an account without a key: the card says so
-                foreach (var q in quotas.Snapshot())
-                {
-                    if (string.IsNullOrWhiteSpace(q.Error)) continue;
-                    if (names.Length > 0 && !names.Any(n => q.Id.Contains(n, StringComparison.OrdinalIgnoreCase) || q.Name.Contains(n, StringComparison.OrdinalIgnoreCase))) continue;
-                    return (true, $"{q.Name}: {q.Error}");
-                }
-                return (false, "");
-            }
-            case "quota-stale":
-            {
-                // a reading older than N minutes, for a provider an enabled page still shows: a provider that was switched
-                // off on purpose is not polled, so its old reading is not stale. An error keeps the old UpdatedAt (a failed
-                // refresh), which is exactly the reading that stopped refreshing: it counts here as well as in quota-error.
-                var minutes = r.Value ?? 60;
-                var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                var cfg = config.Get();
-                foreach (var q in quotas.Snapshot())
-                {
-                    if (names.Length > 0 && !names.Any(n => q.Id.Contains(n, StringComparison.OrdinalIgnoreCase) || q.Name.Contains(n, StringComparison.OrdinalIgnoreCase))) continue;
-                    if (q.UpdatedAt is not { } updated) continue; // never read: no age yet
-                    if (!cfg.ShowsQuota(q.Id)) continue;
-                    if (now - updated < minutes * 60_000L) continue;
-                    return (true, $"{q.Name}: no update for {Age(now - updated)}");
-                }
-                return (false, "");
-            }
             case "review-requested":
             {
                 var matching = (github.Snapshot()?.ReviewRequests ?? [])
@@ -488,6 +484,11 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 var down = websites?.FirstDown(names);
                 return down is null ? (false, "") : (true, $"{down.Name} is down");
             }
+	    case "discord-joined":
+                return (discordJoinedNow, "");
+
+            case "discord-left":
+                return (discordLeftNow, "");
             case "always":
                 return (true, "");
             case "push":

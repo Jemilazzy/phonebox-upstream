@@ -307,4 +307,112 @@ public sealed class DiscordFavoritesTests : IDisposable
         Assert.Equal("?", people[2].Name);
         Assert.Empty(DiscordMonitor.MembersOf(null));
     }
+	
+
+    [Fact]
+    public void Disconnect_resets_member_baseline_without_reporting_a_leave()
+    {
+        var monitor = new DiscordMonitor(_cfg, NullLogger<DiscordMonitor>.Instance);
+        string? channel = null;
+        var previous = new Dictionary<string, DiscordMember>();
+
+        monitor.UpdateMemberBaseline("10",
+            [new DiscordMember("1", "Ada", false, false, null)],
+            ref channel, ref previous);
+        monitor.UpdateMemberBaseline(null, [], ref channel, ref previous);
+
+        Assert.Empty(monitor.MemberEventsAfter(0));
+    }
+    [Fact]
+    public void Member_baseline_does_not_report_the_first_poll()
+    {
+        var monitor = new DiscordMonitor(_cfg, NullLogger<DiscordMonitor>.Instance);
+        string? channel = null;
+        var previous = new Dictionary<string, DiscordMember>();
+
+        monitor.UpdateMemberBaseline("10", [], ref channel, ref previous);
+
+        Assert.Empty(monitor.MemberEventsAfter(0));
+    }
+
+    [Fact]
+    public void Member_baseline_reports_a_join_only_after_the_first_poll()
+    {
+        var monitor = new DiscordMonitor(_cfg, NullLogger<DiscordMonitor>.Instance);
+        string? channel = null;
+        var previous = new Dictionary<string, DiscordMember>();
+
+        monitor.UpdateMemberBaseline("10", [], ref channel, ref previous);
+        monitor.UpdateMemberBaseline("10",
+            [new DiscordMember("1", "Ada", false, false, null)],
+            ref channel, ref previous);
+
+        var events = monitor.MemberEventsAfter(0);
+        Assert.Single(events);
+        Assert.Equal("discord-joined", events[0].Kind);
+    }
+
+    [Fact]
+    public void Changing_channel_resets_member_baseline_without_events()
+    {
+        var monitor = new DiscordMonitor(_cfg, NullLogger<DiscordMonitor>.Instance);
+        string? channel = null;
+        var previous = new Dictionary<string, DiscordMember>();
+
+        monitor.UpdateMemberBaseline("10",
+            [new DiscordMember("1", "Ada", false, false, null)],
+            ref channel, ref previous);
+        monitor.UpdateMemberBaseline("20",
+            [new DiscordMember("2", "Linus", false, false, null)],
+            ref channel, ref previous);
+
+        Assert.Empty(monitor.MemberEventsAfter(0));
+    }
+
+    [Fact]
+    public void Multiple_joins_in_one_poll_produce_one_event()
+    {
+        var monitor = new DiscordMonitor(_cfg, NullLogger<DiscordMonitor>.Instance);
+        string? channel = null;
+        var previous = new Dictionary<string, DiscordMember>();
+
+        monitor.UpdateMemberBaseline("10", [], ref channel, ref previous);
+        monitor.UpdateMemberBaseline("10",
+            [
+                new DiscordMember("1", "Ada", false, false, null),
+                new DiscordMember("2", "Linus", false, false, null)
+            ],
+            ref channel, ref previous);
+
+        var events = monitor.MemberEventsAfter(0);
+        Assert.Single(events);
+        Assert.Equal("discord-joined", events[0].Kind);
+    }
+
+    [Fact]
+    public void Leaving_and_rejoining_reports_both_events()
+    {
+        var monitor = new DiscordMonitor(_cfg, NullLogger<DiscordMonitor>.Instance);
+        string? channel = null;
+        var previous = new Dictionary<string, DiscordMember>();
+
+        monitor.UpdateMemberBaseline("10", [], ref channel, ref previous);
+        monitor.UpdateMemberBaseline("10",
+            [new DiscordMember("1", "Ada", false, false, null)],
+            ref channel, ref previous);
+        monitor.UpdateMemberBaseline("10", [], ref channel, ref previous);
+        monitor.UpdateMemberBaseline("10",
+            [new DiscordMember("1", "Ada", false, false, null)],
+            ref channel, ref previous);
+
+        var events = monitor.MemberEventsAfter(0);
+        Assert.Equal(3, events.Count);
+        Assert.Equal(
+            ["discord-joined", "discord-left", "discord-joined"],
+            events.Select(e => e.Kind));
+    }
+
+   
+   
+
 }

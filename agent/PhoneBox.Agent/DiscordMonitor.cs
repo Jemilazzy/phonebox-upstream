@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Net.Sockets;
 using System.Text;
@@ -14,6 +14,7 @@ public sealed record DiscordMember(string Id, string Name, bool Muted, bool Deaf
 public sealed record DiscordChannel(string Id, string Name, string? Guild, string? GuildId, string? GuildIcon,
     IReadOnlyList<DiscordMember>? People = null, int? Count = null);
 public sealed record DiscordNotification(long Ts, string Title, string Body);
+public sealed record DiscordMemberEvent(long Sequence, string Kind);
 /// <param name="InputMode">"VOICE_ACTIVITY" or "PUSH_TO_TALK" (Discord's input mode); null until Discord reported it.</param>
 /// <param name="PttKey">Whether a push-to-talk key is set in Discord: with push to talk on and no key, nobody hears you.</param>
 public sealed record DiscordSnapshot(bool Connected, string? Error, string? User, bool Muted, bool Deafened,
@@ -28,7 +29,7 @@ public sealed record DiscordSnapshot(bool Connected, string? Error, string? User
 /// join and the notifications Discord shows, and runs the widget's buttons. Nothing leaves the computer except the
 /// OAuth token exchange with discord.com.
 /// </summary>
-public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMonitor> log) : BackgroundService
+public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMonitor> log, PushStore? arrivalPush = null) : BackgroundService
 {
     private static readonly string[] Scopes = ["rpc", "rpc.voice.read", "rpc.voice.write", "rpc.notifications.read"];
     /// <summary>Only asked for while screen share is on (<see cref="DiscordConfig.ScreenShare"/>), so nobody else has to approve PhoneBox again.</summary>
@@ -44,6 +45,9 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
     private volatile DiscordSnapshot _snap = Empty(null);
     private readonly object _lock = new();
     private readonly List<DiscordNotification> _notes = [];
+    private readonly Queue<DiscordMemberEvent> _memberEvents = new();
+    private long _memberEventSequence;
+    private const int MaxMemberEvents = 256;
     internal readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> _pending = new(); // internal for tests
     internal readonly SemaphoreSlim _send = new(1, 1); // internal for tests
     internal Stream? _io; // internal for tests
@@ -70,7 +74,80 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
     /// notifications, the widget's page or Discord off hides their text at once instead of after the current pass.
     /// </summary>
     private bool NotesNow() => _notesWanted && config.Get() is var cfg && cfg.Discord.Enabled && NotificationsWanted(cfg);
+internal void UpdateMemberBaseline(
+    string? channelId,
+    IReadOnlyList<DiscordMember> members,
+    ref string? previousChannelId,
+    ref Dictionary<string, DiscordMember> previousMembers)
+{
+    if (string.IsNullOrEmpty(channelId))
+    {
+        previousChannelId = null;
+        previousMembers.Clear();
+        return;
+    }
 
+    var currentMembers = members
+        .Where(m => !string.IsNullOrEmpty(m.Id))
+        .GroupBy(m => m.Id, StringComparer.Ordinal)
+        .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+    if (!string.Equals(channelId, previousChannelId, StringComparison.Ordinal))
+    {
+        previousChannelId = channelId;
+        previousMembers = currentMembers;
+        return;
+    }
+
+    var joined = false;
+foreach (var id in currentMembers.Keys)
+{
+    if (!previousMembers.ContainsKey(id))
+    {
+        joined = true;
+        break;
+    }
+}
+
+var left = false;
+foreach (var id in previousMembers.Keys)
+{
+    if (!currentMembers.ContainsKey(id))
+    {
+        left = true;
+        break;
+    }
+}
+
+    if (joined) RecordMemberEvent("discord-joined");
+    if (left) RecordMemberEvent("discord-left");
+
+    previousMembers = currentMembers;
+}
+
+internal void RecordMemberEvent(string kind)
+{
+    lock (_lock)
+    {
+        var sequence = ++_memberEventSequence;
+        _memberEvents.Enqueue(new DiscordMemberEvent(sequence, kind));
+
+        while (_memberEvents.Count > MaxMemberEvents)
+            _memberEvents.Dequeue();
+    }
+}
+
+internal IReadOnlyList<DiscordMemberEvent> MemberEventsAfter(long sequence)
+{
+    lock (_lock)
+        return _memberEvents.Where(e => e.Sequence > sequence).ToArray();
+}
+
+internal long LatestMemberEventSequence()
+{
+    lock (_lock)
+        return _memberEventSequence;
+}
     public DiscordSnapshot Snapshot()
     {
         var cfg = config.Get();
@@ -205,7 +282,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
     private async Task RunConnection(DiscordConfig cfg, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(cfg.ClientId) || string.IsNullOrWhiteSpace(cfg.ClientSecret))
-            throw new Exception("Enter the application's client ID and secret (Settings › General › Discord)");
+            throw new Exception("Enter the application's client ID and secret (Settings â€º General â€º Discord)");
         await using var io = await OpenIpc(ct);
         _ipcProcess = IpcProcess(io);
         // handshake
@@ -218,7 +295,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
         Task<RoomsPass>? roomsTask = null; // reads beside the loop, so a slow answer never holds up mute or deafen
         try
         {
-            _snap = Empty("Waiting for you to approve PhoneBox in Discord…");
+            _snap = Empty("Waiting for you to approve PhoneBox in Discordâ€¦");
             var user = await Authenticate(cfg, ct);
             _loggedIn = true;
             log.LogInformation("discord: connected");
@@ -235,6 +312,8 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
             _watched.Clear(); // ids from before a reconnect may name servers Discord no longer lists
             long roomsAt = 0; // when the last read was started
             string? speakingFor = null;
+            string? arrivalChannelId = null;
+            var previousMembers = new Dictionary<string, DiscordMember>(StringComparer.Ordinal);
             long speakingRetryAt = 0; // after a failed (un)subscribe: when to set the channel's subscriptions up again
             while (!ct.IsCancellationRequested && !reader.IsCompleted && config.Get().Discord is { Enabled: true } now && !NeedsLogin(now))
             {
@@ -286,7 +365,11 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
                     speakingRetryAt = await FollowSpeaking(speakingFor, selId, ct) ? 0 : Environment.TickCount64 + 30_000;
                     speakingFor = selId;
                 }
-                var members = MembersOf(sel?["voice_states"]);
+                                var members = MembersOf(sel?["voice_states"]);
+
+                UpdateMemberBaseline(selId, members, ref arrivalChannelId, ref previousMembers);
+
+
                 var kind = sel?["type"]?.GetValue<int>() switch { 1 => "call", 3 => "group call", 2 => "voice", 13 => "stage", _ => sel is null ? null : "voice" };
                 var (inputMode, pttKey) = InputModeOf(vs);
                 PublishPoll(rev, vs?["mute"]?.GetValue<bool>() == true, vs?["deaf"]?.GetValue<bool>() == true,
@@ -356,7 +439,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
         return user;
     }
 
-    // AUTHORIZE (asks you in Discord) → token exchange → AUTHENTICATE
+    // AUTHORIZE (asks you in Discord) â†’ token exchange â†’ AUTHENTICATE
     private async Task<string> Login(DiscordConfig cfg, string[] extras, CancellationToken ct)
     {
         const string retry = " PhoneBox will not ask again until you change the Discord settings (or turn Discord off and save, wait a few seconds, then turn it on and save again).";
@@ -806,12 +889,12 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
     public async Task<string?> ActAsync(string action, string? channel)
     {
         if (!ControlAllowed(config.Get(), action))
-            return "controlling Discord is turned off in the widget's settings and in Settings › General › Discord";
+            return "controlling Discord is turned off in the widget's settings and in Settings â€º General â€º Discord";
         await _act.WaitAsync();
         try
         {
             // Checked again here: the widget's option or page may have been switched off while this press was queued.
-            if (!ControlAllowed(config.Get(), action)) return "controlling Discord is turned off in the widget's settings and in Settings › General › Discord";
+            if (!ControlAllowed(config.Get(), action)) return "controlling Discord is turned off in the widget's settings and in Settings â€º General â€º Discord";
             var s = _snap;
             if (!s.Connected) return "Discord is not connected";
             switch (action)
@@ -1043,3 +1126,4 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
         return true;
     }
 }
+

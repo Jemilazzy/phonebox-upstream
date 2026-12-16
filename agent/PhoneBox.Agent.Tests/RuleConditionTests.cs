@@ -60,7 +60,7 @@ public sealed class RuleConditionTests : IDisposable
     private const string A = """{ "when": "push", "match": "a" }""";
     private const string B = """{ "when": "push", "match": "b" }""";
 
-    [Theory]
+        [Theory]
     [InlineData("all", false, false, false, false)]
     [InlineData("all", true, false, false, false)]
     [InlineData("all", false, true, false, false)]
@@ -69,15 +69,33 @@ public sealed class RuleConditionTests : IDisposable
     [InlineData("any", true, false, false, true)]
     [InlineData("any", false, true, false, true)]
     [InlineData("any", true, true, false, true)]
-    [InlineData("all", true, true, true, false)]     // not all
+    [InlineData("all", true, true, true, false)]
     [InlineData("all", true, false, true, true)]
-    [InlineData("any", false, false, true, true)]    // not any = none of them
+    [InlineData("any", false, false, true, true)]
     [InlineData("any", true, false, true, false)]
     public void AllAnyAndNotFollowTheirTruthTables(string group, bool a, bool b, bool not, bool expected)
     {
         var engine = Engine(Config($$"""[ { "id": "r", "when": "{{group}}", "not": {{(not ? "true" : "false")}}, "conditions": [ {{A}}, {{B}} ], "then": "night" } ]"""));
         Set("a", a); Set("b", b);
         Assert.Equal(expected, Active(engine));
+    }
+
+    [Theory]
+    [InlineData("discord-joined")]
+    [InlineData("discord-left")]
+    public void DiscordMemberEventsCannotBeNegated(string trigger)
+    {
+        var rule = new RuleConfig { When = trigger, Not = true };
+        Assert.NotNull(ConfigStore.RuleProblem(rule));
+    }
+
+    [Theory]
+    [InlineData("discord-joined")]
+    [InlineData("discord-left")]
+    public void DiscordMemberEventsAllowNormalConditions(string trigger)
+    {
+        var rule = new RuleConfig { When = trigger };
+        Assert.Null(ConfigStore.RuleProblem(rule));
     }
 
     [Theory]

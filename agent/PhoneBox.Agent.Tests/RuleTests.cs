@@ -162,7 +162,73 @@ public class RuleTests
         }
     }
 
-    [Fact]
+
+    [Theory]
+    [InlineData("discord-joined", "joined")]
+    [InlineData("discord-left", "left")]
+    public void DiscordMemberEventFiresItsRuleOnlyOnce(string trigger, string id)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"phonebox-rule-discord-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        PushStore? push = null;
+        try
+        {
+            var cfgPath = Path.Combine(dir, "config.json");
+            File.WriteAllText(cfgPath, $$"""
+            {
+              "rules": [
+                {
+                  "id": "{{id}}",
+                  "name": "{{id}}",
+                  "when": "{{trigger}}",
+                  "forSec": 60,
+                  "then": "notify",
+                  "text": "Discord {{id}}"
+                }
+              ]
+            }
+            """);
+
+            var cfg = new ConfigStore(cfgPath);
+            push = new PushStore(
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<PushStore>.Instance,
+                Path.Combine(dir, "push.json"));
+
+            var discord = new DiscordMonitor(
+                cfg,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<DiscordMonitor>.Instance);
+
+            var engine = NewEngine(cfg, push, discord);
+
+            engine.Evaluate(); // establish the event baseline
+            Assert.Empty(engine.Active());
+
+            discord.RecordMemberEvent(trigger);
+
+            var seq = push.Seq;
+            engine.Evaluate();
+
+            Assert.Equal([id], engine.Active());
+            Assert.Equal(
+                $"Discord {id}",
+                push.Since(seq).Single(e => e.Kind == "notify")
+                    .Data!.Value.GetProperty("text").GetString());
+
+            seq = push.Seq;
+            engine.Evaluate();
+
+            Assert.Empty(push.Since(seq));
+            Assert.Equal([id], engine.Active());
+        }
+        finally
+        {
+            push?.Dispose();
+            Directory.Delete(dir, true);
+        }
+    }
+    
+
+[Fact]
     public void NightRuleActivatesWithoutAnEventAndAPauseReleasesIt()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"phonebox-rule-night-{Guid.NewGuid():N}");
@@ -224,18 +290,19 @@ public class RuleTests
         }
     }
 
-    private static RuleEngine NewEngine(ConfigStore cfg, PushStore push) => new(cfg, push,
-        new SessionMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionMonitor>.Instance),
-        new MediaMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<MediaMonitor>.Instance),
-        new SystemMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<SystemMonitor>.Instance),
-        new PrivacyMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<PrivacyMonitor>.Instance),
-        new CalendarMonitor(cfg, Microsoft.Extensions.Logging.Abstractions.NullLogger<CalendarMonitor>.Instance),
-        new ObsMonitor(cfg, Microsoft.Extensions.Logging.Abstractions.NullLogger<ObsMonitor>.Instance),
-        new QuotaMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<QuotaMonitor>.Instance),
-        new GitHubMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<GitHubMonitor>.Instance),
-        new BatteryMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<BatteryMonitor>.Instance),
-        new PingMonitor(), new AudioControl(),
-        Microsoft.Extensions.Logging.Abstractions.NullLogger<RuleEngine>.Instance);
+    private static RuleEngine NewEngine(ConfigStore cfg, PushStore push, DiscordMonitor? discord = null) => new(cfg, push,
+    new SessionMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionMonitor>.Instance),
+    new MediaMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<MediaMonitor>.Instance),
+    new SystemMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<SystemMonitor>.Instance),
+    new PrivacyMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<PrivacyMonitor>.Instance),
+    new CalendarMonitor(cfg, Microsoft.Extensions.Logging.Abstractions.NullLogger<CalendarMonitor>.Instance),
+    new ObsMonitor(cfg, Microsoft.Extensions.Logging.Abstractions.NullLogger<ObsMonitor>.Instance),
+    new QuotaMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<QuotaMonitor>.Instance),
+    new GitHubMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<GitHubMonitor>.Instance),
+    new BatteryMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<BatteryMonitor>.Instance),
+    new PingMonitor(), new AudioControl(),
+    Microsoft.Extensions.Logging.Abstractions.NullLogger<RuleEngine>.Instance,
+    discord: discord);
 
     [Theory]
     [InlineData("08:30-typo", 8, 30, false)]

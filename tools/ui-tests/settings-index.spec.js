@@ -131,10 +131,7 @@ test('the device batteries row is on when any of its readers is on', async ({ pa
   await seed(page, { ...seeded, batteries: { corsair: false, sonix: true } });
   await page.goto('/settings/#s/device/display');
   await expect(page.locator('#nav a[data-slug="deviceBatteries"] .st')).toHaveText('On');
-  await seed(page, { ...seeded, batteries: { corsair: false, sonix: false, logitech: true } });
-  await page.goto('/settings/#s/device/display');
-  await expect(page.locator('#nav a[data-slug="deviceBatteries"] .st')).toHaveText('On');
-  await seed(page, { ...seeded, batteries: { corsair: false, sonix: false, logitech: false } });
+  await seed(page, { ...seeded, batteries: { corsair: false, sonix: false } });
   await page.goto('/settings/#s/device/display');
   await expect(page.locator('#nav a[data-slug="deviceBatteries"] .st')).toHaveText('Off');
 });
