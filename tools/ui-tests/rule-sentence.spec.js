@@ -175,3 +175,26 @@ test('Discord voice events translate, filter and hide sustained options', async 
   await expect(sentence(card)).toContainText('alguém sai');
   await expect(sentence(card)).toContainText('Ana');
 });
+
+test('Discord page rules expose Hold and While active and keep the existing trigger order', async ({ page }) => {
+  const card = (await openRules(page, 'en', [
+    { id: 'voice', enabled: true, when: 'always', then: 'goto', page: 'home', whileActive: true },
+  ])).first();
+  const trigger = card.locator('select').first();
+  const options = trigger.locator('option');
+  await expect(options.first()).toHaveAttribute('value', 'session-waiting');
+  await expect(options.last()).toHaveAttribute('value', 'discord-left');
+  await trigger.selectOption('discord-joined');
+  await expect(sentence(card)).toContainText('30 s');
+  const hold = card.locator('details.ropts input[type="number"][max="3600"]');
+  await card.locator('details.ropts summary').click();
+  await expect(hold).toHaveValue('30');
+  await hold.fill('8');
+  await expect(sentence(card)).toContainText('8 s');
+  const undo = card.locator('label.check input[type="checkbox"]').filter({ visible: true }).last();
+  await expect(undo).toBeChecked();
+  await undo.uncheck();
+  await trigger.selectOption('discord-left');
+  await expect(hold).toHaveValue('8');
+  await expect(undo).not.toBeChecked();
+});

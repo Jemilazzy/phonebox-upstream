@@ -182,24 +182,21 @@ widget's two favourite lists (`favGuilds`, `favChannels`).
 With Discord connected, open **Settings → Rules** and select someone joining or leaving your current voice channel.
 Leave the filter empty for everyone, or enter part of a display name (case insensitive) or an exact user ID.
 Digits alone match only an exact user ID, even if another member uses those digits in their display name.
-Separate alternatives with `|`. For example, use `Ana|Sam` with a notification containing `{detail}` to show matching names.
+A filter containing only separators matches nobody. Separate alternatives with `|`. For example, use `Ana|Sam` with a notification containing `{detail}` to show matching names.
 
 PhoneBox compares member IDs between polls. The first reading after connecting or switching channels establishes the
 starting list. Changes between polls can be missed. Each rule acts once per evaluation for all matching members,
 subject to its schedule and cooldown. Events during cooldown are skipped. These triggers cannot be negated or used
-with a minimum duration, hold, automatic undo or the night screen.
+with a minimum duration or the night screen.
+
+**Hold** keeps the rule active for the configured seconds (30 if unset or zero). With **While active** enabled,
+a page change returns to the previous page when the rule ends. A new match outside cooldown restarts the timer
+without stacking page changes. Turn off **While active** to stay on the new page. Notifications can fire again
+for new matches during the hold.
 
 In a mixed group, an event and a state becoming true together produce one action. For example,
 `any(discord-joined, busy)` can fire for a new join while busy stays true, or when busy first becomes true.
 Use `all` to require a state at the time of a join or departure.
-
-### Returning to an older Agent
-
-Older versions can remove Discord conditions or entire rules when rewriting settings, even during startup.
-Quit the Agent **before** starting an older version. Copy `config.json` from `%APPDATA%\PhoneBox` (Linux `~/.config/PhoneBox`, macOS `~/Library/Application Support/PhoneBox`)
-to a private location outside the PhoneBox folder. It may contain credentials. Keep this copy untouched.
-When returning to a compatible version, stop the older Agent, save its settings separately, restore the original
-`config.json` and start the compatible Agent. Reapply any intervening settings changes manually.
 
 ## Screen share
 

@@ -224,6 +224,54 @@ public class RuleTests
         }
     }
 
+    [Theory]
+    [InlineData(0, 30, true)]
+    [InlineData(2, 2, true)]
+    [InlineData(5, 5, false)]
+    public void DiscordPageHoldSurvivesSaveAndRefreshesWithoutStacking(int hold, int seconds, bool undo)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var cfg = new ConfigStore(Path.Combine(dir.FullName, "config.json"));
+            var json = JsonSerializer.Serialize(new { rules = new[] { new {
+                id = "voice", when = "discord-joined", then = "goto", page = "home", holdSec = hold, whileActive = undo
+            } } });
+            Assert.Null(cfg.Save(json));
+            using var push = new PushStore(Microsoft.Extensions.Logging.Abstractions.NullLogger<PushStore>.Instance, Path.Combine(dir.FullName, "push.json"));
+            using var discord = new DiscordMonitor(cfg, Microsoft.Extensions.Logging.Abstractions.NullLogger<DiscordMonitor>.Instance);
+            using var engine = NewEngine(cfg, push, discord);
+            long now = 1000;
+            engine.Ticks = () => now;
+            void Poll(params DiscordMember[] members) =>
+                discord.PublishPoll(0, false, false, new(true, null, "me", false, false, "a", null, null, members, [], []));
+            var alice = new DiscordMember("1", "Alice", false, false, null);
+            Poll();
+            engine.Evaluate();
+            var seq = push.Seq;
+            Poll(alice);
+            Assert.Null(cfg.Save(json)); // event not yet read, cursor must survive
+            engine.Evaluate();
+            Assert.Equal(["voice"], engine.Active());
+            var go = Assert.Single(push.Since(seq).Where(e => e.Kind == "goto"));
+            Assert.Equal(undo, go.Data!.Value.GetProperty("hold").GetBoolean());
+            now += 1000;
+            Poll(alice, alice with { Id = "2", Name = "Bob" });
+            engine.Evaluate();
+            now += seconds * 1000 - 1;
+            engine.Evaluate();
+            Assert.Equal(["voice"], engine.Active());
+            Assert.DoesNotContain(push.Since(seq), e => e.Kind == "back");
+            now++;
+            engine.Evaluate();
+            engine.Evaluate();
+            Assert.Empty(engine.Active());
+            Assert.Equal(undo ? 1 : 0, push.Since(seq).Count(e => e.Kind == "back"));
+            Assert.Equal(undo ? 1 : 2, push.Since(seq).Count(e => e.Kind == "goto"));
+        }
+        finally { dir.Delete(true); }
+    }
+
     [Fact]
     public void DiscordRulesConsumeEachPollOncePerRule()
     {
@@ -233,6 +281,7 @@ public class RuleTests
             var path = Path.Combine(dir.FullName, "config.json");
             File.WriteAllText(path, """
             { "rules": [
+              { "id":"separator", "when":"discord-joined", "match":" | ", "then":"notify", "text":"unexpected" },
               { "id":"join", "when":"discord-joined", "then":"notify", "text":"join {detail}" },
               { "id":"filtered", "when":"all", "conditions":[
                 { "when":"always" }, { "when":"any", "conditions":[
@@ -253,7 +302,6 @@ public class RuleTests
                 var seq = push.Seq;
                 discord.PublishPoll(0, false, false, new(channel != null, null, "me", false, false, channel, null, null, members, [], []));
                 engine.Evaluate();
-                Assert.Empty(engine.Active());
                 return push.Since(seq).Where(e => e.Kind == "notify").Select(e => e.Data!.Value.GetProperty("text").GetString()).ToArray();
             }
             engine.Evaluate();
@@ -311,7 +359,10 @@ public class RuleTests
             push.Remove("busy");
             Assert.Equal(0, Fired());
             now += RuleEngine.ReleaseSec * 1000;
-            Assert.Equal(0, Fired());
+            // A new join exactly when the state releases must not swallow the next state rise.
+            Poll(alice, alice with { Id = "3", Name = "Bob" });
+            Assert.Equal(1, Fired());
+            now += 1000;
             push.Set("busy", JsonSerializer.SerializeToElement(true), 60);
             Assert.Equal(1, Fired());
         }

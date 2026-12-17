@@ -12,7 +12,7 @@ public sealed class RuleConditionTests : IDisposable
     [Theory]
     [InlineData("discord-left")]
     [InlineData("discord-joined")]
-    public void DiscordEventsAreInstantaneous(string trigger)
+    public void DiscordEventsAllowHoldButNotSustain(string trigger)
     {
         var r = new RuleConfig { When = "any", Conditions = [new() { When = trigger }], Then = "notify" };
         Assert.Null(ConfigStore.RuleProblem(r));
@@ -23,7 +23,7 @@ public sealed class RuleConditionTests : IDisposable
         Assert.NotNull(ConfigStore.RuleProblem(r));
         r.ForSec = 0;
         r.HoldSec = 1;
-        Assert.NotNull(ConfigStore.RuleProblem(r));
+        Assert.Null(ConfigStore.RuleProblem(r));
         r.HoldSec = 0;
         r.Then = "night";
         Assert.NotNull(ConfigStore.RuleProblem(r));

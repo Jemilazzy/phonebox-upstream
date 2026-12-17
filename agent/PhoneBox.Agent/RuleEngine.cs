@@ -23,9 +23,11 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     private sealed class RuleState(RuleConfig rule)
     {
         public RuleConfig Rule { get; } = rule;
-        public bool Active;
+        public bool StateActive;
+        public bool Active => StateActive || DiscordUntil != 0;
         public readonly bool TracksDiscord = rule.HasDiscordEvent();
         public long Cursor;
+        public long DiscordUntil;
         public DiscordMonitor.RuleEvent[] Events = [];
         public long TrueSince;
         public long FalseSince;
@@ -125,45 +127,46 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             else { st.TrueSince = 0; if (st.FalseSince == 0) st.FalseSince = now; }
 
             var sustainSec = SustainSec(rule);
-            var sustained = holds && now - st.TrueSince >= sustainSec * 1000L;
+            // A discarded event must never fall through to the state path with member names in detail.
+            var sustained = !pulse && holds && now - st.TrueSince >= sustainSec * 1000L;
             var cooled = !_fired.TryGetValue(rule.Id, out var last) || now - last >= rule.CooldownMin * 60_000L;
 
-            if (pulse)
+            // A state can end and rise again while an overlapping Discord window is still open.
+            var wasActive = st.Active;
+            if (now >= st.DiscordUntil) st.DiscordUntil = 0;
+            if (!holds && st.StateActive && now - st.FalseSince >= ReleaseMs(rule))
             {
-                // A match is one action per evaluation, even if several members changed.
-                if (cooled && discord?.IsCurrentRuleEvent(st.Cursor) == true)
+                st.StateActive = false;
+                st.Subjects.Clear();
+            }
+
+            var fromDiscord = pulse && cooled && discord?.IsCurrentRuleEvent(st.Cursor) == true;
+            if (fromDiscord || (sustained && !st.StateActive && cooled))
+            {
+                // Refresh the window without stacking another page return or toggling a held shortcut.
+                var refreshOnly = wasActive && rule.WhileActive && rule.Then is "goto" or "shortcut";
+                if (fromDiscord) st.DiscordUntil = now + (rule.HoldSec > 0 ? rule.HoldSec : 30) * 1000L;
+                if (holds) st.StateActive = true;
+                foreach (var s in subjects ?? []) st.Subjects.Add(s.Key);
+                _fired[rule.Id] = now;
+                if (!refreshOnly)
                 {
-                    if (holds)
-                    {
-                        st.Active = true;
-                        foreach (var s in subjects ?? []) st.Subjects.Add(s.Key);
-                    }
-                    _fired[rule.Id] = now;
+                    if (fromDiscord) log.LogInformation("rule {Id} fired", rule.Id);
+                    else log.LogInformation("rule {Id} fired ({Detail})", rule.Id, detail);
                     Do(rule, detail);
                 }
             }
-            else if (sustained && !st.Active && cooled)
+            else if (sustained && st.StateActive && cooled && subjects?.Where(s => !st.Subjects.Contains(s.Key)).ToList() is { Count: > 0 } fresh)
             {
-                st.Active = true;
-                _fired[rule.Id] = now;
-                foreach (var s in subjects ?? []) st.Subjects.Add(s.Key);
-                log.LogInformation("rule {Id} fired ({Detail})", rule.Id, detail);
-                Do(rule, detail);
-            }
-            else if (sustained && st.Active && cooled && subjects?.Where(s => !st.Subjects.Contains(s.Key)).ToList() is { Count: > 0 } fresh)
-            {
-                // still active, but for other events now (their window overlapped the last one's): act as on a new
-                // window, for those only
+                // Overlapping calendar windows can introduce new subjects while the rule stays active.
                 _fired[rule.Id] = now;
                 foreach (var s in fresh) st.Subjects.Add(s.Key);
                 var again = string.Join(" · ", fresh.Select(s => s.Detail));
                 log.LogInformation("rule {Id} fired again ({Detail})", rule.Id, again);
                 Do(rule, again);
             }
-            else if (!holds && st.Active && now - st.FalseSince >= ReleaseMs(rule))
+            if (wasActive && !st.Active)
             {
-                st.Active = false;
-                st.Subjects.Clear();
                 log.LogInformation("rule {Id} ended", rule.Id);
                 if (rule.WhileActive) Undo(rule);
             }
@@ -213,7 +216,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         {
             withoutEvents = false;
             var names = (c.Match ?? "").Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            var matches = st.Events.Where(e => e.Kind == c.When && (names.Length == 0 ||
+            var matches = st.Events.Where(e => e.Kind == c.When && (string.IsNullOrWhiteSpace(c.Match) ||
                 names.Any(n => n.All(char.IsAsciiDigit) ? e.MemberId == n : e.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))).ToList();
             holds = pulse = matches.Count > 0;
             detail = string.Join(", ", matches.Select(e => e.Name));

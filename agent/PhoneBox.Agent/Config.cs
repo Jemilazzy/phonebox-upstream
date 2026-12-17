@@ -1413,8 +1413,8 @@ public sealed class RuleConfig : RuleCondition
     [JsonIgnore]
     public string? LoadProblem { get; set; }
 
-    public static readonly string[] Triggers = ["discord-joined", "discord-left", "session-waiting", "session-busy", "media-playing", "process-running", "app-in-front", "mic-in-use", "camera-in-use", "obs-live", "calendar-event", "calendar-soon",
-        "cpu-above", "cpu-temp-above", "phone-battery-temp-above", "phone-battery-below", "phone-battery-above", "idle", "time", "push", "quota-above", "quota-below", "quota-error", "quota-stale", "review-requested", "ci-failed", "battery-low", "ping-high", "website-down", "trello-due", "mail-unread", "always"];
+    public static readonly string[] Triggers = ["session-waiting", "session-busy", "media-playing", "process-running", "app-in-front", "mic-in-use", "camera-in-use", "obs-live", "calendar-event", "calendar-soon",
+        "cpu-above", "cpu-temp-above", "phone-battery-temp-above", "phone-battery-below", "phone-battery-above", "idle", "time", "push", "quota-above", "quota-below", "quota-error", "quota-stale", "review-requested", "ci-failed", "battery-low", "ping-high", "website-down", "trello-due", "mail-unread", "always", "discord-joined", "discord-left"];
     public static readonly string[] Actions = ["goto", "notify", "push", "shortcut", "night"];
 }
 
@@ -2606,7 +2606,6 @@ public sealed partial class ConfigStore(string path)
             }
             var budget = RuleCondition.MaxConditions;
             NormalizeCondition(r, 0, ref budget);
-            if (r.HasDiscordEvent()) r.WhileActive = false;
             r.Level = r.Level is "ok" or "warn" or "error" ? r.Level : "info";
             r.Priority = Math.Clamp(r.Priority, 0, 9);
             r.ForSec = Math.Clamp(r.ForSec, 0, 3600);
@@ -2709,8 +2708,8 @@ public sealed partial class ConfigStore(string path)
         }
         if (Walk(r, 0) is { } error) return error;
         if (!r.HasDiscordEvent()) return null;
-        if (r.ForSec > 0 || r.HoldSec > 0 || r.Then == "night")
-            return $"Rule '{name}': Discord events cannot use forSec, holdSec or night";
+        if (r.ForSec > 0 || r.Then == "night")
+            return $"Rule '{name}': Discord events cannot use forSec or night";
         static bool Negated(RuleCondition c) =>
             (c.Not && c.HasDiscordEvent()) || (c.IsGroup && c.Conditions?.Any(x => x is not null && Negated(x)) == true);
         return Negated(r) ? $"Rule '{name}': Discord events cannot be negated" : null;
