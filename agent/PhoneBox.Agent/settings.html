@@ -6359,6 +6359,8 @@ $('calAdd').onclick = () => {
 // name: they are translated by their English text through the same catalog lookup the widget catalog uses.
 const tl = (s) => (window.PhoneBoxI18n?.tc ? window.PhoneBoxI18n.tc(s) : s);
 const TRIGGERS = {
+  'discord-joined': { labelKey: 's.r.sn.c.discord-joined', matchKey: 's.r.discordMatch' },
+  'discord-left': { labelKey: 's.r.sn.c.discord-left', matchKey: 's.r.discordMatch' },
   'session-waiting': { label: 'an AI session needs me', match: 'any project (or: api|docs, codex)' },
   'session-busy': { label: 'an AI session is working', match: 'any project (or: api|docs, codex)' },
   'media-playing': { label: 'music or video plays', match: 'any app (or: Spotify|Music)' },
@@ -6453,10 +6455,13 @@ function ruleReleaseProblem(c) {
   return '';
 }
 
+const hasDiscordEvent = (c) => ruleUses(c, 'discord-joined') || ruleUses(c, 'discord-left');
 function ruleCard(r, i) {
+  const pulse = hasDiscordEvent(r);
+  const { night, ...instantActions } = ACTIONS;
   const set = (k, v, rerender = false) => { r[k] = v; changed(); if (rerender) renderRules(); };
   const sel = (value, options, onchange) => h('select', { onchange: (e) => onchange(e.target.value) },
-    ...Object.entries(options).map(([k, v]) => h('option', { value: k, selected: k === value }, tl(typeof v === 'string' ? v : v.label))));
+    ...Object.entries(options).map(([k, v]) => h('option', { value: k, selected: k === value }, v.labelKey ? t(v.labelKey) : tl(typeof v === 'string' ? v : v.label))));
   const text = (key, placeholder, cls = '') => h('input', { type: 'text', class: ['match', 'key', 'during'].includes(key) ? cls + ' technical-input' : cls, value: r[key] ?? '', placeholder, oninput: (e) => set(key, e.target.value || null) });
 
   // the fields of one trigger: what it matches, its number, a pushed value's operator, value and release value
@@ -6469,6 +6474,7 @@ function ruleCard(r, i) {
     // "starts in [10] minutes [title]": the number reads as part of the sentence, so it comes before the filter
     if (trig.valueFirst) cond.push(...valueBox());
     // the trigger table keeps English as its key, so the example value inside the box is translated too
+    if (trig.matchKey) cond.push(field('match', t(trig.matchKey), 'grow'));
     if (trig.match) cond.push(field('match', tl(trig.match), 'grow'));
     if (c.when === 'push') {
       // a release value only for a comparison with numbers: "above 35, release at 32"
@@ -6502,9 +6508,20 @@ function ruleCard(r, i) {
     if (!trig.valueFirst) cond.push(...valueBox());
     return cond;
   };
-  const notBox = (c) => h('label', { class: 'check rnot', title: t('s.r.notHint') },
+  const notBox = (c) => hasDiscordEvent(c) ? null : h('label', { class: 'check rnot', title: t('s.r.notHint') },
     h('input', { type: 'checkbox', checked: c.not === true, onchange: (e) => { if (e.target.checked) c.not = true; else delete c.not; changed(); } }), t('s.r.not'));
-  const trigSel = (c) => sel(c.when, TRIGGERS, (v) => { c.match = null; c.value = null; c.releaseArg = null; c.when = v; changed(); renderRules(); });
+  const trigSel = (c) => sel(c.when, TRIGGERS, (v) => { c.match = null; c.value = null; c.releaseArg = null; c.when = v;
+    if (hasDiscordEvent(r)) {
+      const clearNot = (x) => {
+        if (hasDiscordEvent(x)) delete x.not;
+        if (isRuleGroup(x)) (x.conditions || []).forEach(clearNot);
+      };
+      clearNot(r);
+      r.forSec = r.holdSec = 0;
+      r.whileActive = false;
+      if (r.then === 'night') r.then = 'notify';
+    }
+    changed(); renderRules(); });
   const groupSel = (c) => h('select', { class: 'rjoin', onchange: (e) => { c.when = e.target.value; changed(); } },
     ...Object.entries(RULE_GROUPS).map(([k, key]) => h('option', { value: k, selected: k === c.when }, t(key))));
   const newCondition = () => ({ when: 'session-waiting' });
@@ -6567,9 +6584,9 @@ function ruleCard(r, i) {
   const opts = h('details', { class: 'ropts', open: !!(r.days || r.during || r.forSec || r.holdSec || r.cooldownMin || (r.priority ?? 5) !== 5 || r.countdownSec != null) },
     h('summary', {}, t('s.r.options'), h('span', { class: 'hint' }, ' ' + ruleSummary(r))),
     h('div', { class: 'line' }, h('b', {}, t('s.r.only')), dayBtns, h('span', { class: 'hint' }, t('s.r.between')), text('during', t('s.r.allDay'))),
-    h('div', { class: 'line' }, h('b', {}, t('s.r.wait')), h('span', { class: 'hint' }, t('s.r.actWhenLasts')), num('forSec', 0, 3600), h('span', { class: 'hint' }, t('s.r.thenRest')), num('cooldownMin', 0, 1440),
+    h('div', { class: 'line' }, h('b', {}, t('s.r.wait')), ...(pulse ? [] : [h('span', { class: 'hint' }, t('s.r.actWhenLasts')), num('forSec', 0, 3600), h('span', { class: 'hint' }, t('s.r.thenRest'))]), num('cooldownMin', 0, 1440),
       h('span', { class: 'hint' }, t('s.r.minBeforeAgain'))),
-    h('div', { class: 'line' }, h('b', {}, t('s.r.hold')), h('span', { class: 'hint' }, t('s.r.holdKeep')), num('holdSec', 0, 3600),
+    pulse ? null : h('div', { class: 'line' }, h('b', {}, t('s.r.hold')), h('span', { class: 'hint' }, t('s.r.holdKeep')), num('holdSec', 0, 3600),
       h('span', { class: 'hint' }, t('s.r.holdAfter'))),
     r.then === 'goto' ? h('div', { class: 'line' }, h('b', {}, t('s.r.page')), h('span', { class: 'hint' }, t('s.r.priority')),
       sel(String(r.priority ?? 5), PRIORITIES[r.priority ?? 5] ? PRIORITIES : { ...PRIORITIES, [r.priority]: String(r.priority) }, (v) => set('priority', +v)),
@@ -6588,9 +6605,9 @@ function ruleCard(r, i) {
       } }, t('s.r.test')) : null,
       h('button', { class: 'btn sm danger', onclick: () => { cfg.rules.splice(i, 1); renderRules(); changed(); } }, t('s.r.del'))),
     ...whenLine,
-    h('div', { class: 'line' }, h('b', {}, t('s.r.then')), sel(r.then, ACTIONS, (v) => { if (v === 'goto' && !cfg.pages.some((p) => p.id === r.page)) r.page = cfg.pages[0]?.id || null; set('then', v, true); }), ...act),
+    h('div', { class: 'line' }, h('b', {}, t('s.r.then')), sel(r.then, pulse ? instantActions : ACTIONS, (v) => { if (v === 'goto' && !cfg.pages.some((p) => p.id === r.page)) r.page = cfg.pages[0]?.id || null; set('then', v, true); }), ...act),
     r.then === 'night' ? h('span', { class: 'hint' }, t('s.r.onlyWhileNight')) :
-      r.then !== 'notify' ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: r.whileActive !== false, onchange: (e) => set('whileActive', e.target.checked) }),
+      !pulse && r.then !== 'notify' ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: r.whileActive !== false, onchange: (e) => set('whileActive', e.target.checked) }),
         r.then === 'goto' ? t('s.r.onlyWhileGoto') : r.then === 'shortcut' ? t('s.r.onlyWhileShortcut') : t('s.r.onlyWhileValue')) : null,
     sentence,
     opts);
@@ -6631,14 +6648,14 @@ function ruleConditionSentence(c) {
     } else text = sn('pushOn', { key });
   } else {
     text = sn('c.' + c.when, { n });
-    if (names && trig.match) text = sn('matching', { c: text, m: names });
+    if (names && (trig.match || trig.matchKey)) text = sn('matching', { c: text, m: names });
   }
   return c.not ? sn('not', { c: text }) : text;
 }
 function ruleSentence(r) {
   const sn = (k, v) => t('s.r.sn.' + k, v);
   const group = isRuleGroup(r);
-  const forSec = r.forSec > 0 ? r.forSec : (ruleUses(r, 'cpu-above') || ruleUses(r, 'cpu-temp-above') ? 15 : 0);
+  const forSec = hasDiscordEvent(r) ? 0 : r.forSec > 0 ? r.forSec : (ruleUses(r, 'cpu-above') || ruleUses(r, 'cpu-temp-above') ? 15 : 0);
   let when = ruleConditionSentence(r);
   if (forSec) when = sn('for', { c: group ? `(${when})` : when, n: forSec });
   const page = plain(cfg.pages.find((p) => p.id === r.page)?.title || '') || '…';

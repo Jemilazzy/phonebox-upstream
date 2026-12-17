@@ -41,6 +41,37 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
     private const string Redirect = "http://127.0.0.1";
     private static readonly string[] SpeakingEvents = ["SPEAKING_START", "SPEAKING_STOP"];
 
+    internal sealed record RuleEvent(long Id, string Kind, string MemberId, string Name);
+    private readonly Queue<RuleEvent> _ruleEvents = new();
+    private bool _membersComplete;
+    private long _ruleEventId;
+
+    internal long LatestRuleEventId { get { lock (_lock) return _ruleEventId; } }
+
+    internal RuleEvent[] RuleEventsAfter(long id)
+    {
+        lock (_lock) return [.. _ruleEvents.Where(e => e.Id > id)];
+    }
+
+    private void TrackMembers(DiscordSnapshot next)
+    {
+        // First poll, reconnect and channel changes establish a new baseline.
+        if (!next.Connected || !_snap.Connected || next.ChannelId is null ||
+            next.ChannelId != _snap.ChannelId || next.User != _snap.User)
+        {
+            _ruleEvents.Clear();
+            return;
+        }
+        void Add(string kind, DiscordMember member)
+        {
+            if (string.IsNullOrEmpty(member.Id)) return;
+            _ruleEvents.Enqueue(new(++_ruleEventId, kind, member.Id, member.Name));
+            if (_ruleEvents.Count > 256) _ruleEvents.Dequeue();
+        }
+        foreach (var m in next.Members.ExceptBy(_snap.Members.Select(x => x.Id), x => x.Id)) Add("discord-joined", m);
+        foreach (var m in _snap.Members.ExceptBy(next.Members.Select(x => x.Id), x => x.Id)) Add("discord-left", m);
+    }
+
     private volatile DiscordSnapshot _snap = Empty(null);
     private readonly object _lock = new();
     private readonly List<DiscordNotification> _notes = [];
@@ -292,7 +323,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
                 PublishPoll(rev, vs?["mute"]?.GetValue<bool>() == true, vs?["deaf"]?.GetValue<bool>() == true,
                     new DiscordSnapshot(true, null, user, false, false,
                         sel?["id"]?.GetValue<string>(), sel is null ? null : (sel["name"]?.GetValue<string>() ?? (kind == "call" ? "Direct call" : "Call")), kind, members, channels, [],
-                        inputMode, pttKey));
+                        inputMode, pttKey), sel?["voice_states"] is JsonArray);
                 await Task.Delay(2000, ct);
             }
         }
@@ -774,12 +805,15 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
     private bool _closed;  // guarded by _lock: the current connection's ReadLoop has ended
 
     /// <summary>Publishes a poll. A button press that finished since the poll read <paramref name="rev"/> is newer than what the poll saw, so it keeps its mute/deafen/input mode state.</summary>
-    internal void PublishPoll(int rev, bool muted, bool deafened, DiscordSnapshot snapshot)
+    internal void PublishPoll(int rev, bool muted, bool deafened, DiscordSnapshot snapshot, bool complete = true)
     {
         lock (_lock)
         {
             if (_closed) return; // the connection this poll came from has ended (ReadLoop)
             var stale = rev != _voiceRev;
+            if (complete && _membersComplete) TrackMembers(snapshot);
+            else _ruleEvents.Clear();
+            _membersComplete = complete;
             _snap = stale
                 ? snapshot with { Muted = _snap.Muted, Deafened = _snap.Deafened, InputMode = _snap.InputMode, PttKey = _snap.PttKey }
                 : snapshot with { Muted = muted, Deafened = deafened };

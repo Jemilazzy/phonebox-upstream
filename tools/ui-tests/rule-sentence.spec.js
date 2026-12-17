@@ -161,3 +161,17 @@ test('every language has all the sentence strings and the new labels', async ({ 
   expect(result.keys).toBeGreaterThan(50);
   expect(result.out).toEqual([]);
 });
+
+test('Discord voice events translate, filter and hide sustained options', async ({ page }) => {
+  const card = (await openRules(page, 'pt-BR', [
+    { id: 'voice', enabled: true, when: 'cpu-above', forSec: 30, holdSec: 10, then: 'notify', text: 'Discord' },
+  ])).first();
+  const trigger = card.locator('select').first();
+  await trigger.selectOption('discord-joined');
+  await expect(sentence(card)).toContainText('alguém entra');
+  await expect(card.locator('.rnot, option[value="night"]')).toHaveCount(0);
+  await trigger.selectOption('discord-left');
+  await card.getByPlaceholder(/nome ou ID/).fill('Ana');
+  await expect(sentence(card)).toContainText('alguém sai');
+  await expect(sentence(card)).toContainText('Ana');
+});

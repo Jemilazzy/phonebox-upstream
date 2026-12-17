@@ -224,7 +224,53 @@ public class RuleTests
         }
     }
 
-    private static RuleEngine NewEngine(ConfigStore cfg, PushStore push) => new(cfg, push,
+    [Fact]
+    public void DiscordRulesConsumeEachPollOncePerRule()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(dir.FullName, "config.json");
+            File.WriteAllText(path, """
+            { "rules": [
+              { "id":"join", "when":"discord-joined", "then":"notify", "text":"join {detail}" },
+              { "id":"filtered", "when":"all", "conditions":[
+                { "when":"always" }, { "when":"any", "conditions":[
+                  { "when":"discord-joined", "match":"Bob|ALI" }, { "when":"discord-left", "match":"Bob" }
+                ] }
+              ], "then":"notify", "text":"filtered", "cooldownMin":1 },
+              { "id":"leave", "when":"discord-left", "match":"1", "then":"notify", "text":"left {detail}" }
+            ] }
+            """);
+            var cfg = new ConfigStore(path);
+            using var push = new PushStore(Microsoft.Extensions.Logging.Abstractions.NullLogger<PushStore>.Instance, Path.Combine(dir.FullName, "push.json"));
+            using var discord = new DiscordMonitor(cfg, Microsoft.Extensions.Logging.Abstractions.NullLogger<DiscordMonitor>.Instance);
+            using var engine = NewEngine(cfg, push, discord);
+            var alice = new DiscordMember("1", "Alice", false, false, null);
+            var eve = new DiscordMember("2", "Eve", false, false, null);
+            string?[] Poll(string? channel, params DiscordMember[] members)
+            {
+                var seq = push.Seq;
+                discord.PublishPoll(0, false, false, new(channel != null, null, "me", false, false, channel, null, null, members, [], []));
+                engine.Evaluate();
+                Assert.Empty(engine.Active());
+                return push.Since(seq).Where(e => e.Kind == "notify").Select(e => e.Data!.Value.GetProperty("text").GetString()).ToArray();
+            }
+            engine.Evaluate();
+            Assert.Empty(Poll("a", eve));
+            Assert.Equal(["join Alice", "filtered"], Poll("a", eve, alice));
+            Assert.Empty(Poll("a", alice with { Muted = true }, eve));
+            Assert.Equal(["left Alice"], Poll("a", eve));
+            Assert.Equal(["join Alice"], Poll("a", alice)); // filtered rule still cooling down
+            Assert.Equal(["join Eve"], Poll("a", alice, eve));
+            Assert.Empty(Poll("b"));
+            Assert.Empty(Poll(null));
+            Assert.Empty(Poll("b", alice));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    private static RuleEngine NewEngine(ConfigStore cfg, PushStore push, DiscordMonitor? discord = null) => new(cfg, push,
         new SessionMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionMonitor>.Instance),
         new MediaMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<MediaMonitor>.Instance),
         new SystemMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<SystemMonitor>.Instance),
@@ -235,7 +281,7 @@ public class RuleTests
         new GitHubMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<GitHubMonitor>.Instance),
         new BatteryMonitor(Microsoft.Extensions.Logging.Abstractions.NullLogger<BatteryMonitor>.Instance),
         new PingMonitor(), new AudioControl(),
-        Microsoft.Extensions.Logging.Abstractions.NullLogger<RuleEngine>.Instance);
+        Microsoft.Extensions.Logging.Abstractions.NullLogger<RuleEngine>.Instance, discord: discord);
 
     [Theory]
     [InlineData("08:30-typo", 8, 30, false)]

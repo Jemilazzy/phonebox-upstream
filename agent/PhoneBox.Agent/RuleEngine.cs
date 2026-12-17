@@ -12,7 +12,8 @@ namespace PhoneBox.Agent;
 /// </summary>
 public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonitor sessions, MediaMonitor media, SystemMonitor system,
     PrivacyMonitor privacy, CalendarMonitor calendar, ObsMonitor obs, QuotaMonitor quotas, GitHubMonitor github, BatteryMonitor batteries,
-    PingMonitor ping, AudioControl audio, ILogger<RuleEngine> log, WebsiteMonitor? websites = null, TrelloMonitor? trello = null, MailMonitor? mail = null) : BackgroundService
+    PingMonitor ping, AudioControl audio, ILogger<RuleEngine> log, WebsiteMonitor? websites = null, TrelloMonitor? trello = null, MailMonitor? mail = null,
+    DiscordMonitor? discord = null) : BackgroundService
 {
     /// <summary>CPU spikes are normal; the CPU rule waits this long unless the rule sets its own "for" time.</summary>
     private const int CpuSustainSec = 15;
@@ -23,6 +24,9 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     {
         public RuleConfig Rule { get; } = rule;
         public bool Active;
+        public readonly bool TracksDiscord = rule.HasDiscordEvent();
+        public long Cursor;
+        public DiscordMonitor.RuleEvent[] Events = [];
         public long TrueSince;
         public long FalseSince;
         // the events a "calendar-soon" rule has acted for since it became active: when windows overlap the condition
@@ -105,11 +109,17 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         var active = new List<string>();
         foreach (var (key, rule) in keys)
         {
-            if (!_states.TryGetValue(key, out var st)) _states[key] = st = new RuleState(rule);
+            if (!_states.TryGetValue(key, out var st)) _states[key] = st = new RuleState(rule) { Cursor = discord?.LatestRuleEventId ?? 0 };
+            if (st.TracksDiscord && discord is not null)
+            {
+                st.Events = discord.RuleEventsAfter(st.Cursor);
+                if (st.Events.Length > 0) st.Cursor = st.Events[^1].Id;
+            }
             IReadOnlyList<(string Key, string Detail)>? subjects = null;
             var allowed = Allowed(rule, clock);
             if (!allowed) st.Latched.Clear();
-            var (holds, detail) = allowed ? Eval(rule, st, "", out subjects) : (false, "");
+            var pulse = false;
+            var (holds, detail) = allowed ? Eval(rule, st, "", out subjects, out pulse) : (false, "");
             if (holds) { st.FalseSince = 0; if (st.TrueSince == 0) st.TrueSince = now; }
             else { st.TrueSince = 0; if (st.FalseSince == 0) st.FalseSince = now; }
 
@@ -117,7 +127,17 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             var sustained = holds && now - st.TrueSince >= sustainSec * 1000L;
             var cooled = !_fired.TryGetValue(rule.Id, out var last) || now - last >= rule.CooldownMin * 60_000L;
 
-            if (sustained && !st.Active && cooled)
+            if (pulse)
+            {
+                // A match is one action per evaluation, even if several members changed.
+                if (cooled)
+                {
+                    _fired[rule.Id] = now;
+                    Do(rule, detail);
+                }
+                st.TrueSince = 0;
+            }
+            else if (sustained && !st.Active && cooled)
             {
                 st.Active = true;
                 _fired[rule.Id] = now;
@@ -158,8 +178,9 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     /// any of its conditions, then turned around by "not". Every condition of a group is read on every pass, so a release
     /// value keeps track of its value even while another condition decides the group.
     /// </summary>
-    private (bool Holds, string Detail) Eval(RuleCondition c, RuleState st, string path, out IReadOnlyList<(string Key, string Detail)>? subjects)
+    private (bool Holds, string Detail) Eval(RuleCondition c, RuleState st, string path, out IReadOnlyList<(string Key, string Detail)>? subjects, out bool pulse)
     {
+        pulse = false;
         bool holds;
         string detail;
         if (c.IsGroup)
@@ -168,14 +189,25 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             var i = 0;
             foreach (var child in c.Conditions ?? [])
             {
-                var (h, d) = Eval(child, st, $"{path}/{i++}", out var s);
+                var (h, d) = Eval(child, st, $"{path}/{i++}", out var s, out var childPulse);
+                pulse |= childPulse;
                 parts.Add((h, d, s));
             }
             holds = c.When == "all" ? parts.Count > 0 && parts.All(p => p.Holds) : parts.Any(p => p.Holds);
+            pulse &= holds;
             var on = parts.Where(p => p.Holds).ToList();
             detail = string.Join(" · ", on.Select(p => p.Detail).Where(d => d.Length > 0));
             var all = on.SelectMany(p => p.Subjects ?? []).ToList();
             subjects = all.Count > 0 ? all : null;
+        }
+        else if (c.When is "discord-joined" or "discord-left")
+        {
+            var names = (c.Match ?? "").Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var matches = st.Events.Where(e => e.Kind == c.When && (names.Length == 0 ||
+                names.Any(n => e.MemberId == n || e.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))).ToList();
+            holds = pulse = matches.Count > 0;
+            detail = string.Join(", ", matches.Select(e => e.Name));
+            subjects = null;
         }
         else
         {

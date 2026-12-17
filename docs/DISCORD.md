@@ -177,6 +177,17 @@ favourites, so Discord is asked no more often than before. This only changes whi
 The phone only sends the id of a server or channel the agent itself listed, and the agent changes nothing but that
 widget's two favourite lists (`favGuilds`, `favChannels`).
 
+## Voice channel rules
+
+With Discord connected, open **Settings → Rules** and select someone joining or leaving your current voice channel.
+Leave the filter empty for everyone, or enter part of a display name (case insensitive) or an exact user ID.
+Separate alternatives with `|`. For example, use `Ana|Sam` with a notification containing `{detail}` to show matching names.
+
+PhoneBox compares member IDs between polls. The first reading after connecting or switching channels establishes the
+starting list. Changes between polls can be missed. Each rule acts once per evaluation for all matching members,
+subject to its schedule and cooldown. Events during cooldown are skipped. These triggers cannot be negated or used
+with a minimum duration, hold, automatic undo or the night screen.
+
 ## Screen share
 
 **Settings › General › Discord › Start and stop Discord screen shares from the phone** (off by default) adds a 🖥️
