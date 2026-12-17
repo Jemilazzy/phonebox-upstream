@@ -198,3 +198,13 @@ test('Discord page rules expose Hold and While active and keep the existing trig
   await expect(hold).toHaveValue('8');
   await expect(undo).not.toBeChecked();
 });
+
+test('temporary Discord pushes cannot be tested as permanent writes', async ({ page }) => {
+  const card = (await openRules(page, 'en', [
+    { id: 'voice', enabled: true, when: 'discord-left', then: 'push', key: 'voice', whileActive: true },
+  ])).first();
+  const run = card.getByRole('button', { name: 'Test', exact: true });
+  await expect(run).toHaveCount(0);
+  await card.locator('label.check input[type="checkbox"]').filter({ visible: true }).last().uncheck();
+  await expect(run).toBeVisible();
+});

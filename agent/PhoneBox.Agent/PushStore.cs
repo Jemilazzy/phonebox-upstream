@@ -168,6 +168,9 @@ public sealed partial class PushStore : IDisposable
         // make the phone apply the same key in the wrong order.
         lock (_setLock)
         {
+            // A session-only write must never evict a durable value from the next disk snapshot.
+            if (transient && _items.TryGetValue(key, out var existing) && !existing.Transient)
+                return "key already has a persistent value";
             if (!_items.ContainsKey(key) && _items.Count >= MaxItems) return $"too many keys (max {MaxItems}); delete some first";
             // the event is built before anything changes: a value it cannot carry leaves the store as it was
             var change = NextVersion();

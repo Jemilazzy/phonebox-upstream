@@ -256,6 +256,54 @@ public class RuleTests
         finally { dir.Delete(true); }
     }
 
+    [Fact]
+    public void DiscordHoldAllowsStateRiseAndLeavesReplacementShortcutAlone()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var cfg = new ConfigStore(Path.Combine(dir.FullName, "config.json"));
+            string Settings(string page) => $$"""
+            { "shortcuts":[{ "id":"switch", "cmd":"builtin:macro", "steps":["page:{{page}}"], "toggle":true, "stateKey":"on" }],
+              "rules":[{ "id":"voice", "when":"any", "conditions":[{"when":"discord-joined"},{"when":"push","match":"busy"}],
+                         "then":"shortcut", "shortcut":"switch", "whileActive":true }] }
+            """;
+            Assert.Null(cfg.Save(Settings("home")));
+            using var push = new PushStore(Microsoft.Extensions.Logging.Abstractions.NullLogger<PushStore>.Instance, Path.Combine(dir.FullName, "data.json"));
+            using var discord = new DiscordMonitor(cfg, Microsoft.Extensions.Logging.Abstractions.NullLogger<DiscordMonitor>.Instance);
+            using var engine = NewEngine(cfg, push, discord);
+            long now = 1000;
+            engine.Ticks = () => now;
+            var baseline = new DiscordSnapshot(true, null, "me", false, false, "a", null, null, [], [], []);
+            discord.PublishPoll(0, false, false, baseline);
+            engine.Evaluate();
+            int Pass()
+            {
+                var seq = push.Seq;
+                engine.Evaluate();
+                return push.Since(seq).Count(e => e.Kind == "goto");
+            }
+            push.Set("on", JsonSerializer.SerializeToElement(false), null);
+            push.Set("busy", JsonSerializer.SerializeToElement(true), null);
+            Assert.Equal(1, Pass());
+            push.Remove("busy");
+            Assert.Equal(0, Pass());
+            now += RuleEngine.ReleaseSec * 1000;
+            discord.PublishPoll(0, false, false, baseline with { Members = [new("1", "Alice", false, false, null)] });
+            Assert.Equal(1, Pass());
+            push.Set("busy", JsonSerializer.SerializeToElement(true), null);
+            Assert.Equal(1, Pass()); // independent rise while the Discord window remains open
+            push.Remove("busy");
+            Assert.Equal(0, Pass());
+            Assert.Null(cfg.Save(Settings("replacement")));
+            push.Set("on", JsonSerializer.SerializeToElement(true), null);
+            now += 30000;
+            Assert.Equal(0, Pass());
+            Assert.Empty(engine.Active());
+        }
+        finally { dir.Delete(true); }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -267,6 +315,7 @@ public class RuleTests
             var cfg = new ConfigStore(Path.Combine(dir.FullName, "config.json"));
             Assert.Null(cfg.Save("""
             { "rules": [
+              { "id":"collision", "when":"discord-joined", "then":"push", "key":"keep", "pushValue":"{detail}", "whileActive":true },
               { "id":"notice", "when":"discord-joined", "then":"notify", "text":"  " },
               { "id":"voice", "when":"discord-joined", "then":"push", "key":"shared", "pushValue":"{detail}", "whileActive":true },
               { "id":"other", "when":"discord-joined", "then":"push", "key":"other", "pushValue":"{detail}", "whileActive":true }
@@ -280,6 +329,10 @@ public class RuleTests
                 using var engine = NewEngine(cfg, push, discord);
                 long now = 1000;
                 engine.Ticks = () => now;
+                push.Set("keep", JsonSerializer.SerializeToElement("persistent"), null);
+                var before = push.Seq;
+                engine.Test(new RuleConfig { When = "discord-left", Then = "push", Key = "keep", WhileActive = true });
+                Assert.Equal(before, push.Seq);
                 var baseline = new DiscordSnapshot(true, null, "me", false, false, "a", null, null, [], [], []);
                 discord.PublishPoll(0, false, false, baseline);
                 engine.Evaluate();
@@ -290,7 +343,7 @@ public class RuleTests
                 Assert.Equal("Discord", notice.Data!.Value.GetProperty("text").GetString());
                 Assert.Equal("Alice", push.Get("shared")!.Data.GetString());
                 Assert.Equal("Alice", push.Get("other")!.Data.GetString());
-                push.Set("keep", JsonSerializer.SerializeToElement("persistent"), null);
+                Assert.Equal("persistent", push.Get("keep")!.Data.GetString());
                 if (!restart)
                 {
                     push.Set("shared", JsonSerializer.SerializeToElement("replacement"), null);

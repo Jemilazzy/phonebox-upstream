@@ -29,6 +29,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         public long Cursor;
         public long DiscordUntil;
         public PushItem? HeldPush;
+        public Shortcut? HeldShortcut;
         public DiscordMonitor.RuleEvent[] Events = [];
         public long TrueSince;
         public long FalseSince;
@@ -144,6 +145,8 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             var fromDiscord = pulse && cooled && discord?.IsCurrentRuleEvent(st.Cursor) == true;
             if (fromDiscord || (sustained && !st.StateActive && cooled))
             {
+                var refresh = fromDiscord && st.DiscordUntil != 0 && (!holds || st.StateActive)
+                    && subjects?.Any(s => !st.Subjects.Contains(s.Key)) != true;
                 if (fromDiscord) st.DiscordUntil = now + (rule.HoldSec > 0 ? rule.HoldSec : 30) * 1000L;
                 if (holds) st.StateActive = true;
                 foreach (var s in subjects ?? []) st.Subjects.Add(s.Key);
@@ -151,7 +154,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 if (fromDiscord) log.LogInformation("rule {Id} fired", rule.Id);
                 else log.LogInformation("rule {Id} fired ({Detail})", rule.Id, detail);
                 // A panel may have missed or dismissed the last request. It coalesces holds by rule ID.
-                Do(rule, detail, st, wasActive);
+                Do(rule, detail, st, refresh);
             }
             else if (sustained && st.StateActive && cooled && subjects?.Where(s => !st.Subjects.Contains(s.Key)).ToList() is { Count: > 0 } fresh)
             {
@@ -160,7 +163,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 foreach (var s in fresh) st.Subjects.Add(s.Key);
                 var again = string.Join(" · ", fresh.Select(s => s.Detail));
                 log.LogInformation("rule {Id} fired again ({Detail})", rule.Id, again);
-                Do(rule, again, st, wasActive);
+                Do(rule, again, st);
             }
             if (wasActive && !st.Active)
             {
@@ -254,7 +257,12 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     }
 
     /// <summary>Runs a rule's action once, regardless of its condition (the Test button in the settings).</summary>
-    public void Test(RuleConfig rule) => Do(rule, "test");
+    public void Test(RuleConfig rule)
+    {
+        // A preview has no owner or release timer for a temporary push.
+        if (rule.Then == "push" && rule.WhileActive && rule.HasDiscordEvent()) return;
+        Do(rule, "test");
+    }
 
     private void Do(RuleConfig r, string detail, RuleState? state = null, bool refreshing = false)
     {
@@ -283,9 +291,17 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             case "shortcut" when !string.IsNullOrWhiteSpace(r.Shortcut):
                 var cfgNow = config.Get();
                 if (r.WhileActive && cfgNow.Shortcuts.FirstOrDefault(s => s.Id == r.Shortcut) is { } target
-                    && (target.Toggle || target.Cmd == "builtin:mute") && (refreshing || Shortcuts.State(target, push, audio) == true))
-                    break;
-                if (Shortcuts.Run(cfgNow, r.Shortcut, log, push, audio) is { } error) log.LogWarning("rule {Id}: {Error}", r.Id, error);
+                    && (target.Toggle || target.Cmd == "builtin:mute"))
+                {
+                    if (refreshing) break;
+                    if (state is { TracksDiscord: true }) state.HeldShortcut = target;
+                    if (Shortcuts.State(target, push, audio) == true) break;
+                }
+                if (Shortcuts.Run(cfgNow, r.Shortcut, log, push, audio) is { } error)
+                {
+                    if (state is not null) state.HeldShortcut = null;
+                    log.LogWarning("rule {Id}: {Error}", r.Id, error);
+                }
                 break;
             case "night":
                 // no event: the phone shows the night screen while the rule is in its active list and goes back when
@@ -309,6 +325,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             // one settings snapshot for the lookup and the run: a save in between must not run another shortcut
             var cfgNow = config.Get();
             if (cfgNow.Shortcuts.FirstOrDefault(s => s.Id == r.Shortcut) is not { } sc
+                || (st.TracksDiscord && !ReferenceEquals(st.HeldShortcut, sc))
                 || !(sc.Toggle || sc.Cmd == "builtin:mute") || Shortcuts.State(sc, push, audio) == false) return;
             // another "while active" rule still holds the same toggle on (Do skipped it because it was on already):
             // only the last one to end switches it off

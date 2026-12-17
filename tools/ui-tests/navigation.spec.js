@@ -229,3 +229,16 @@ test('a later held request can reach a panel that dismissed the first one', asyn
   await holdThree(page);
   await stepUntil(page, async () => (await activeDot(page)) === 2);
 });
+
+test('equivalent held retries preserve the first countdown deadline', async ({ page }) => {
+  await show(page, { touchGraceSec: 0 });
+  const request = () => emit(page, 'goto', { page: 'three', rule: 'voice', hold: true, countdown: 5 });
+  await request();
+  await stepUntil(page, async () => /\bon\b/.test(await page.locator('#navCard').getAttribute('class')));
+  for (let i = 0; i < 4; i++) {
+    await step(page, 1000);
+    expect(await activeDot(page)).toBe(0);
+    await request();
+  }
+  await stepUntil(page, async () => (await activeDot(page)) === 2, 2500);
+});

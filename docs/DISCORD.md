@@ -186,7 +186,8 @@ A filter containing only separators matches nobody. Separate alternatives with `
 
 Blank notifications use “Discord”. Page changes omit member names. For a push containing `{detail}`, enable
 **While active** to keep the value in memory only. Ending the rule leaves any replacement by another writer intact.
-Otherwise the value can persist in `data.json` across restarts.
+A temporary push skips keys with a persistent value. The Test button is unavailable for temporary pushes.
+With **While active** disabled, the value can persist in `data.json` across restarts.
 
 PhoneBox compares member IDs between polls. The first reading after connecting or switching channels establishes the
 starting list. Changes between polls can be missed. Each rule acts once per evaluation for all matching members,
