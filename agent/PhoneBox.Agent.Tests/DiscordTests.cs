@@ -384,6 +384,27 @@ public sealed class DiscordTests : IDisposable
     }
 
     [Fact]
+    public async Task ClosingDiscordInvalidatesQueuedAndCopiedRuleEvents()
+    {
+        using var monitor = Monitor(false);
+        var (server, client) = await Pipe();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using (client)
+        {
+            var loop = monitor.ReadLoop(client, cts.Token);
+            var baseline = new DiscordSnapshot(true, null, "me", false, false, "a", null, null, [], [], []);
+            monitor.PublishPoll(0, false, false, baseline);
+            monitor.PublishPoll(0, false, false, baseline with { Members = [new("1", "Alice", false, false, null)] });
+            var copied = Assert.Single(monitor.RuleEventsAfter(0));
+            Assert.True(monitor.IsCurrentRuleEvent(copied.Id));
+            await server.DisposeAsync();
+            await loop.WaitAsync(cts.Token);
+            Assert.Empty(monitor.RuleEventsAfter(0));
+            Assert.False(monitor.IsCurrentRuleEvent(copied.Id));
+        }
+    }
+
+    [Fact]
     public async Task A_request_still_waiting_ends_with_no_answer_when_Discord_closes_the_connection()
     {
         // the login prompt waits up to two minutes; when Discord quits meanwhile it must end at once as "no answer"

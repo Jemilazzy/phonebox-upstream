@@ -266,6 +266,54 @@ public class RuleTests
             Assert.Empty(Poll("b"));
             Assert.Empty(Poll(null));
             Assert.Empty(Poll("b", alice));
+            Assert.Equal(["join User1"], Poll("b", alice, eve with { Name = "User1" }));
+            Assert.Empty(Poll("b", alice)); // numeric ID 1 must not match User1 leaving
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void DiscordJoinAndSimultaneousStateRiseFireOnce()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(dir.FullName, "config.json");
+            File.WriteAllText(path, """
+            { "rules": [{ "id":"mixed", "when":"any", "conditions":[
+              { "when":"discord-joined" }, { "when":"push", "match":"busy" }
+            ], "then":"notify", "text":"mixed" }] }
+            """);
+            var cfg = new ConfigStore(path);
+            using var push = new PushStore(Microsoft.Extensions.Logging.Abstractions.NullLogger<PushStore>.Instance, Path.Combine(dir.FullName, "push.json"));
+            using var discord = new DiscordMonitor(cfg, Microsoft.Extensions.Logging.Abstractions.NullLogger<DiscordMonitor>.Instance);
+            using var engine = NewEngine(cfg, push, discord);
+            long now = 1000;
+            engine.Ticks = () => now;
+            void Poll(params DiscordMember[] members) =>
+                discord.PublishPoll(0, false, false, new(true, null, "me", false, false, "a", null, null, members, [], []));
+            int Fired()
+            {
+                var seq = push.Seq;
+                engine.Evaluate();
+                return push.Since(seq).Count(e => e.Kind == "notify");
+            }
+            Poll();
+            Assert.Equal(0, Fired());
+            var alice = new DiscordMember("1", "Alice", false, false, null);
+            Poll(alice);
+            push.Set("busy", JsonSerializer.SerializeToElement(true), 60);
+            Assert.Equal(1, Fired());
+            Assert.Equal(0, Fired());
+            Poll(alice, alice with { Id = "2", Name = "Sam" });
+            Assert.Equal(1, Fired());
+            Assert.Equal(0, Fired());
+            push.Remove("busy");
+            Assert.Equal(0, Fired());
+            now += RuleEngine.ReleaseSec * 1000;
+            Assert.Equal(0, Fired());
+            push.Set("busy", JsonSerializer.SerializeToElement(true), 60);
+            Assert.Equal(1, Fired());
         }
         finally { dir.Delete(true); }
     }

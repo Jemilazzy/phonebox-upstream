@@ -46,11 +46,25 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
     private bool _membersComplete;
     private long _ruleEventId;
 
+    private long _invalidThrough;
+
+    // Called under _lock. IDs keep increasing across connections and channel switches.
+    private void InvalidateRuleEvents()
+    {
+        _invalidThrough = _ruleEventId;
+        _ruleEvents.Clear();
+    }
+
+    internal bool IsCurrentRuleEvent(long id)
+    {
+        lock (_lock) return !_closed && _snap.Connected && id > _invalidThrough && id <= _ruleEventId;
+    }
+
     internal long LatestRuleEventId { get { lock (_lock) return _ruleEventId; } }
 
     internal RuleEvent[] RuleEventsAfter(long id)
     {
-        lock (_lock) return [.. _ruleEvents.Where(e => e.Id > id)];
+        lock (_lock) return _closed || !_snap.Connected ? [] : [.. _ruleEvents.Where(e => e.Id > id)];
     }
 
     private void TrackMembers(DiscordSnapshot next)
@@ -59,7 +73,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
         if (!next.Connected || !_snap.Connected || next.ChannelId is null ||
             next.ChannelId != _snap.ChannelId || next.User != _snap.User)
         {
-            _ruleEvents.Clear();
+            InvalidateRuleEvents();
             return;
         }
         void Add(string kind, DiscordMember member)
@@ -341,6 +355,8 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
             if (roomsTask is not null) try { await roomsTask; } catch { }
             lock (_lock)
             {
+                InvalidateRuleEvents();
+                _membersComplete = false;
                 _notes.Clear();
                 if (_snap.Connected) _snap = Empty(config.Get().Discord.Enabled ? "Discord is not running" : null);
             }
@@ -748,6 +764,8 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
             lock (_lock)
             {
                 _closed = true; // a poll still finishing for this connection must not bring "connected" back
+                InvalidateRuleEvents();
+                _membersComplete = false;
                 _notes.Clear();
                 if (_snap.Connected) _snap = Empty(config.Get().Discord.Enabled ? "Discord is not running" : null);
             }
@@ -812,7 +830,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
             if (_closed) return; // the connection this poll came from has ended (ReadLoop)
             var stale = rev != _voiceRev;
             if (complete && _membersComplete) TrackMembers(snapshot);
-            else _ruleEvents.Clear();
+            else InvalidateRuleEvents();
             _membersComplete = complete;
             _snap = stale
                 ? snapshot with { Muted = _snap.Muted, Deafened = _snap.Deafened, InputMode = _snap.InputMode, PttKey = _snap.PttKey }

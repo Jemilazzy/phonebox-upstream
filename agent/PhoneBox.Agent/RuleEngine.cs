@@ -119,7 +119,8 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             var allowed = Allowed(rule, clock);
             if (!allowed) st.Latched.Clear();
             var pulse = false;
-            var (holds, detail) = allowed ? Eval(rule, st, "", out subjects, out pulse) : (false, "");
+            // Track the state-only result separately so an event and a simultaneous rise fire just once.
+            var (_, detail, holds) = allowed ? Eval(rule, st, "", out subjects, out pulse) : (false, "", false);
             if (holds) { st.FalseSince = 0; if (st.TrueSince == 0) st.TrueSince = now; }
             else { st.TrueSince = 0; if (st.FalseSince == 0) st.FalseSince = now; }
 
@@ -130,12 +131,16 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             if (pulse)
             {
                 // A match is one action per evaluation, even if several members changed.
-                if (cooled)
+                if (cooled && discord?.IsCurrentRuleEvent(st.Cursor) == true)
                 {
+                    if (holds)
+                    {
+                        st.Active = true;
+                        foreach (var s in subjects ?? []) st.Subjects.Add(s.Key);
+                    }
                     _fired[rule.Id] = now;
                     Do(rule, detail);
                 }
-                st.TrueSince = 0;
             }
             else if (sustained && !st.Active && cooled)
             {
@@ -178,22 +183,26 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     /// any of its conditions, then turned around by "not". Every condition of a group is read on every pass, so a release
     /// value keeps track of its value even while another condition decides the group.
     /// </summary>
-    private (bool Holds, string Detail) Eval(RuleCondition c, RuleState st, string path, out IReadOnlyList<(string Key, string Detail)>? subjects, out bool pulse)
+    private (bool Holds, string Detail, bool WithoutEvents) Eval(RuleCondition c, RuleState st, string path, out IReadOnlyList<(string Key, string Detail)>? subjects, out bool pulse)
     {
         pulse = false;
+        bool withoutEvents;
         bool holds;
         string detail;
         if (c.IsGroup)
         {
             var parts = new List<(bool Holds, string Detail, IReadOnlyList<(string Key, string Detail)>? Subjects)>();
+            withoutEvents = c.When == "all";
             var i = 0;
             foreach (var child in c.Conditions ?? [])
             {
-                var (h, d) = Eval(child, st, $"{path}/{i++}", out var s, out var childPulse);
+                var (h, d, state) = Eval(child, st, $"{path}/{i++}", out var s, out var childPulse);
+                withoutEvents = c.When == "all" ? withoutEvents && state : withoutEvents || state;
                 pulse |= childPulse;
                 parts.Add((h, d, s));
             }
             holds = c.When == "all" ? parts.Count > 0 && parts.All(p => p.Holds) : parts.Any(p => p.Holds);
+            withoutEvents &= parts.Count > 0;
             pulse &= holds;
             var on = parts.Where(p => p.Holds).ToList();
             detail = string.Join(" · ", on.Select(p => p.Detail).Where(d => d.Length > 0));
@@ -202,9 +211,10 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         }
         else if (c.When is "discord-joined" or "discord-left")
         {
+            withoutEvents = false;
             var names = (c.Match ?? "").Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             var matches = st.Events.Where(e => e.Kind == c.When && (names.Length == 0 ||
-                names.Any(n => e.MemberId == n || e.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))).ToList();
+                names.Any(n => n.All(char.IsAsciiDigit) ? e.MemberId == n : e.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))).ToList();
             holds = pulse = matches.Count > 0;
             detail = string.Join(", ", matches.Select(e => e.Name));
             subjects = null;
@@ -212,12 +222,13 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         else
         {
             (holds, detail) = Check(c, st.Latched.Contains(path), out subjects);
+            withoutEvents = holds;
             if (c.ReleaseArg is not null && holds) st.Latched.Add(path); else st.Latched.Remove(path);
         }
         // "not": there is nothing to tell about a thing that is not happening
-        if (c.Not) { holds = !holds; detail = ""; subjects = null; }
+        if (c.Not) { withoutEvents = !withoutEvents; holds = !holds; detail = ""; subjects = null; }
         if (!holds) { detail = ""; subjects = null; }
-        return (holds, detail);
+        return (holds, detail, withoutEvents);
     }
 
     /// <summary>The rule's extra conditions: only on some days, only at some hours.</summary>
