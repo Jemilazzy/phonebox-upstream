@@ -41,9 +41,10 @@ Last updated: 2026-11-26 (PhoneBox 0.9.30).
   you install it. On a device where PhoneBox cannot keep a plugin's frame from navigating away, or cannot restart a panel that a
   plugin freezes (iOS, and Android before 10), plugins are off and their widgets say so.
 - **Discord voice rules** compare existing voice polls locally. The Agent keeps up to 256 recent changes in memory
-  with member IDs and display names. Using `{detail}` in an action can show those names on the panel or include
-  them in a pushed value. PushStore writes those names to `push.json` on disk without an expiry. They remain
-  until the value is replaced or removed. No additional Discord permission or connection is needed.
+  with member IDs and display names. Include `{detail}` in a notification or pushed value to share matching names
+  with panels. A Discord push with **While active** stays in memory and disappears when the rule ends or the Agent
+  stops. Otherwise PushStore saves the value in `data.json` in the Agent’s default configuration directory until
+  replaced, removed or expired. No additional Discord permission or connection is needed.
 - **Discord login**: if you use the Discord widget, `discord-token.json` next to `config.json` holds the access and
   refresh token Discord gave PhoneBox (on macOS and Linux readable only by your user).
 - **Command Code account**: if you use the Command Code quota card, the agent reads the account summary the Command Code app

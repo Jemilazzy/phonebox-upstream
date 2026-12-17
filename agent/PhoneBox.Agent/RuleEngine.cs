@@ -28,6 +28,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         public readonly bool TracksDiscord = rule.HasDiscordEvent();
         public long Cursor;
         public long DiscordUntil;
+        public PushItem? HeldPush;
         public DiscordMonitor.RuleEvent[] Events = [];
         public long TrueSince;
         public long FalseSince;
@@ -97,7 +98,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         {
             if (st.Active && st.Rule.WhileActive)
             {
-                Undo(st.Rule);
+                Undo(st);
                 // the edit or the pause took the effect back, not the condition: the new version (or the rule after the
                 // pause) may bring it back at once instead of waiting out the rest time
                 _fired.Remove(st.Rule.Id);
@@ -143,18 +144,14 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             var fromDiscord = pulse && cooled && discord?.IsCurrentRuleEvent(st.Cursor) == true;
             if (fromDiscord || (sustained && !st.StateActive && cooled))
             {
-                // Refresh the window without stacking another page return or toggling a held shortcut.
-                var refreshOnly = wasActive && rule.WhileActive && rule.Then is "goto" or "shortcut";
                 if (fromDiscord) st.DiscordUntil = now + (rule.HoldSec > 0 ? rule.HoldSec : 30) * 1000L;
                 if (holds) st.StateActive = true;
                 foreach (var s in subjects ?? []) st.Subjects.Add(s.Key);
                 _fired[rule.Id] = now;
-                if (!refreshOnly)
-                {
-                    if (fromDiscord) log.LogInformation("rule {Id} fired", rule.Id);
-                    else log.LogInformation("rule {Id} fired ({Detail})", rule.Id, detail);
-                    Do(rule, detail);
-                }
+                if (fromDiscord) log.LogInformation("rule {Id} fired", rule.Id);
+                else log.LogInformation("rule {Id} fired ({Detail})", rule.Id, detail);
+                // A panel may have missed or dismissed the last request. It coalesces holds by rule ID.
+                Do(rule, detail, st, wasActive);
             }
             else if (sustained && st.StateActive && cooled && subjects?.Where(s => !st.Subjects.Contains(s.Key)).ToList() is { Count: > 0 } fresh)
             {
@@ -163,12 +160,12 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 foreach (var s in fresh) st.Subjects.Add(s.Key);
                 var again = string.Join(" · ", fresh.Select(s => s.Detail));
                 log.LogInformation("rule {Id} fired again ({Detail})", rule.Id, again);
-                Do(rule, again);
+                Do(rule, again, st, wasActive);
             }
             if (wasActive && !st.Active)
             {
                 log.LogInformation("rule {Id} ended", rule.Id);
-                if (rule.WhileActive) Undo(rule);
+                if (rule.WhileActive) Undo(st);
             }
             if (st.Active) active.Add(rule.Id);
         }
@@ -259,7 +256,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     /// <summary>Runs a rule's action once, regardless of its condition (the Test button in the settings).</summary>
     public void Test(RuleConfig rule) => Do(rule, "test");
 
-    private void Do(RuleConfig r, string detail)
+    private void Do(RuleConfig r, string detail, RuleState? state = null, bool refreshing = false)
     {
         switch (r.Then)
         {
@@ -267,22 +264,26 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 push.Emit("goto", JsonSerializer.SerializeToElement(new
                 {
                     page = r.Page, rule = r.Id, hold = r.WhileActive, name = r.Name.Length > 0 ? r.Name : null,
-                    detail, priority = r.Priority, countdown = r.CountdownSec,
+                    detail = r.HasDiscordEvent() ? "" : detail, priority = r.Priority, countdown = r.CountdownSec,
                 }));
                 break;
             case "notify":
                 var title = r.Name.Length > 0 ? r.Name : "PhoneBox";
-                var text = string.IsNullOrWhiteSpace(r.Text) ? detail : r.Text.Replace("{detail}", detail);
+                var text = string.IsNullOrWhiteSpace(r.Text)
+                    ? (r.HasDiscordEvent() ? "Discord" : detail)
+                    : r.Text.Replace("{detail}", detail);
                 push.Emit("notify", JsonSerializer.SerializeToElement(new { title, text, level = r.Level ?? "info", wake = r.Level is "warn" or "error", sound = r.Sound ? true : (bool?)null }));
                 break;
             case "push" when !string.IsNullOrWhiteSpace(r.Key) && PushStore.ValidKey(r.Key):
                 var value = (r.PushValue ?? "true").Replace("{detail}", detail);
-                push.Set(r.Key, PushStore.ParseValue(value), null);
+                if (state is { TracksDiscord: true } && r.WhileActive)
+                    state.HeldPush = push.SetTransient(r.Key, PushStore.ParseValue(value)) ?? state.HeldPush;
+                else push.Set(r.Key, PushStore.ParseValue(value), null);
                 break;
             case "shortcut" when !string.IsNullOrWhiteSpace(r.Shortcut):
                 var cfgNow = config.Get();
                 if (r.WhileActive && cfgNow.Shortcuts.FirstOrDefault(s => s.Id == r.Shortcut) is { } target
-                    && (target.Toggle || target.Cmd == "builtin:mute") && Shortcuts.State(target, push, audio) == true)
+                    && (target.Toggle || target.Cmd == "builtin:mute") && (refreshing || Shortcuts.State(target, push, audio) == true))
                     break;
                 if (Shortcuts.Run(cfgNow, r.Shortcut, log, push, audio) is { } error) log.LogWarning("rule {Id}: {Error}", r.Id, error);
                 break;
@@ -293,10 +294,16 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         }
     }
 
-    private void Undo(RuleConfig r)
+    private void Undo(RuleState st)
     {
+        var r = st.Rule;
         if (r.Then == "goto") push.Emit("back", JsonSerializer.SerializeToElement(new { rule = r.Id }));
-        else if (r.Then == "push" && !string.IsNullOrWhiteSpace(r.Key)) push.Remove(r.Key);
+        else if (r.Then == "push" && !string.IsNullOrWhiteSpace(r.Key))
+        {
+            if (!st.TracksDiscord) push.Remove(r.Key);
+            else if (st.HeldPush is { } written) push.Remove(r.Key, written);
+            st.HeldPush = null;
+        }
         else if (r.Then == "shortcut")
         {
             // one settings snapshot for the lookup and the run: a save in between must not run another shortcut

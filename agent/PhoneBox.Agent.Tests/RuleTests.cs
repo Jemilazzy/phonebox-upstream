@@ -225,6 +225,91 @@ public class RuleTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DiscordRepeatsOrdinaryShortcutsButKeepsTogglesOn(bool toggle)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var cfg = new ConfigStore(Path.Combine(dir.FullName, "config.json"));
+            var key = $"voice-{Guid.NewGuid():N}";
+            Assert.Null(cfg.Save(JsonSerializer.Serialize(new {
+                shortcuts = new[] { new { id = key, label = "Page", cmd = "builtin:macro", steps = new[] { "page:home" }, toggle } },
+                rules = new[] { new { id = "voice", when = "discord-joined", then = "shortcut", shortcut = key, whileActive = true } }
+            })));
+            using var push = new PushStore(Microsoft.Extensions.Logging.Abstractions.NullLogger<PushStore>.Instance, Path.Combine(dir.FullName, "data.json"));
+            using var discord = new DiscordMonitor(cfg, Microsoft.Extensions.Logging.Abstractions.NullLogger<DiscordMonitor>.Instance);
+            using var engine = NewEngine(cfg, push, discord);
+            var seq = push.Seq;
+            void Poll(params DiscordMember[] members)
+            {
+                discord.PublishPoll(0, false, false, new(true, null, "me", false, false, "a", null, null, members, [], []));
+                engine.Evaluate();
+            }
+            var alice = new DiscordMember("1", "Alice", false, false, null);
+            Poll();
+            Poll(alice);
+            Poll(alice, alice with { Id = "2", Name = "Bob" });
+            Assert.Equal(toggle ? 1 : 2, push.Since(seq).Count(e => e.Kind == "goto"));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DiscordTemporaryPushNeverPersistsOrRemovesAnotherWrite(bool restart)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var cfg = new ConfigStore(Path.Combine(dir.FullName, "config.json"));
+            Assert.Null(cfg.Save("""
+            { "rules": [
+              { "id":"notice", "when":"discord-joined", "then":"notify", "text":"  " },
+              { "id":"voice", "when":"discord-joined", "then":"push", "key":"shared", "pushValue":"{detail}", "whileActive":true },
+              { "id":"other", "when":"discord-joined", "then":"push", "key":"other", "pushValue":"{detail}", "whileActive":true }
+            ] }
+            """));
+            var file = Path.Combine(dir.FullName, "data.json");
+            var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<PushStore>.Instance;
+            using (var push = new PushStore(logger, file))
+            {
+                using var discord = new DiscordMonitor(cfg, Microsoft.Extensions.Logging.Abstractions.NullLogger<DiscordMonitor>.Instance);
+                using var engine = NewEngine(cfg, push, discord);
+                long now = 1000;
+                engine.Ticks = () => now;
+                var baseline = new DiscordSnapshot(true, null, "me", false, false, "a", null, null, [], [], []);
+                discord.PublishPoll(0, false, false, baseline);
+                engine.Evaluate();
+                var seq = push.Seq;
+                discord.PublishPoll(0, false, false, baseline with { Members = [new("1", "Alice", false, false, null)] });
+                engine.Evaluate();
+                var notice = Assert.Single(push.Since(seq).Where(e => e.Kind == "notify"));
+                Assert.Equal("Discord", notice.Data!.Value.GetProperty("text").GetString());
+                Assert.Equal("Alice", push.Get("shared")!.Data.GetString());
+                Assert.Equal("Alice", push.Get("other")!.Data.GetString());
+                push.Set("keep", JsonSerializer.SerializeToElement("persistent"), null);
+                if (!restart)
+                {
+                    push.Set("shared", JsonSerializer.SerializeToElement("replacement"), null);
+                    now += 30000;
+                    engine.Evaluate();
+                    Assert.Equal("replacement", push.Get("shared")!.Data.GetString());
+                    Assert.Null(push.Get("other"));
+                }
+            }
+            Assert.DoesNotContain("Alice", File.ReadAllText(file));
+            using var reopened = new PushStore(logger, file);
+            Assert.Null(reopened.Get("other"));
+            Assert.Equal("persistent", reopened.Get("keep")!.Data.GetString());
+            if (restart) Assert.Null(reopened.Get("shared"));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Theory]
     [InlineData(0, 30, true)]
     [InlineData(2, 2, true)]
     [InlineData(5, 5, false)]
@@ -254,6 +339,7 @@ public class RuleTests
             engine.Evaluate();
             Assert.Equal(["voice"], engine.Active());
             var go = Assert.Single(push.Since(seq).Where(e => e.Kind == "goto"));
+            Assert.Equal("", go.Data!.Value.GetProperty("detail").GetString());
             Assert.Equal(undo, go.Data!.Value.GetProperty("hold").GetBoolean());
             now += 1000;
             Poll(alice, alice with { Id = "2", Name = "Bob" });
@@ -267,7 +353,7 @@ public class RuleTests
             engine.Evaluate();
             Assert.Empty(engine.Active());
             Assert.Equal(undo ? 1 : 0, push.Since(seq).Count(e => e.Kind == "back"));
-            Assert.Equal(undo ? 1 : 2, push.Since(seq).Count(e => e.Kind == "goto"));
+            Assert.Equal(2, push.Since(seq).Count(e => e.Kind == "goto"));
         }
         finally { dir.Delete(true); }
     }

@@ -184,6 +184,10 @@ Leave the filter empty for everyone, or enter part of a display name (case insen
 Digits alone match only an exact user ID, even if another member uses those digits in their display name.
 A filter containing only separators matches nobody. Separate alternatives with `|`. For example, use `Ana|Sam` with a notification containing `{detail}` to show matching names.
 
+Blank notifications use “Discord”. Page changes omit member names. For a push containing `{detail}`, enable
+**While active** to keep the value in memory only. Ending the rule leaves any replacement by another writer intact.
+Otherwise the value can persist in `data.json` across restarts.
+
 PhoneBox compares member IDs between polls. The first reading after connecting or switching channels establishes the
 starting list. Changes between polls can be missed. Each rule acts once per evaluation for all matching members,
 subject to its schedule and cooldown. Events during cooldown are skipped. These triggers cannot be negated or used
@@ -191,8 +195,8 @@ with a minimum duration or the night screen.
 
 **Hold** keeps the rule active for the configured seconds (30 if unset or zero). With **While active** enabled,
 a page change returns to the previous page when the rule ends. A new match outside cooldown restarts the timer
-without stacking page changes. Turn off **While active** to stay on the new page. Notifications can fire again
-for new matches during the hold.
+without stacking page changes. Turn off **While active** to stay on the new page. New matches during the hold can repeat
+notifications and ordinary shortcuts. A panel that missed the first page request can act on a later match.
 
 In a mixed group, an event and a state becoming true together produce one action. For example,
 `any(discord-joined, busy)` can fire for a new join while busy stays true, or when busy first becomes true.
